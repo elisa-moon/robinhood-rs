@@ -36,6 +36,11 @@ export const policyDetailsPath = (id: number | string, revision?: number | strin
   revision === undefined ? `/policies/${encodeURIComponent(id)}` :
     `/policies/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revision)}`;
 
+/** 从执行记录跳转时，保留策略及修订上下文供背后列表筛选和回显。 */
+export function scopedPolicyDetailsPath(id: string, revision: string) {
+  return `${policyDetailsPath(id, revision)}?${new URLSearchParams({ policy: id })}`;
+}
+
 export const policyEditPath = (id: number | string) => `${policyDetailsPath(id)}/edit`;
 
 /** Match the API's decimal u64 path parser without losing precision. */

@@ -1,3 +1,4 @@
+import RevisionIcon from '@/components/RevisionIcon';
 import { Link, useNavigate } from '@umijs/max';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { Alert, Button, Flex, Input, Modal, Tooltip, Typography } from 'antd';
@@ -144,7 +145,7 @@ export default function PolicyExecutionActions(
         closable={!saving} keyboard={!saving} maskClosable={false} cancelButtonProps={{ disabled: saving }}
         okButtonProps={{ danger: action === 'delete', disabled: !!conflict || !!existingRun || (requiresToken && !token.trim()) }} destroyOnHidden>
         <Flex vertical gap={action === 'disable' ? 16 : 12}>
-          <Typography.Text strong>{name}{action !== 'disable' && ` · 修订 ${revision}`}</Typography.Text>
+          <Typography.Text strong>{name}{action !== 'disable' && <> · <RevisionIcon /> 修订 {revision}</>}</Typography.Text>
           {action === 'disable'
             ? <Typography.Text type="secondary" style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
               <InfoCircleOutlined aria-hidden style={{ flexShrink: 0 }} /><span>{explanations.disable}</span>

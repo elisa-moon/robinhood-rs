@@ -288,7 +288,7 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   await expect(disabledMetric).toHaveAttribute('aria-pressed', 'false');
   await expect(page).toHaveURL(/#\/policies$/);
 
-  await expect(row).toContainText('手动触发 · 2026/11/28');
+  await expect(row).toContainText('手动触发 · 2026-11-28');
   await row.getByRole('link', { name: '查看记录', exact: true }).hover();
   await expect(page.getByRole('tooltip')).toHaveText('执行记录#501');
   await page.mouse.move(0, 0);
@@ -386,9 +386,9 @@ test('policies show saved values and distinguish empty, filtered, and failed req
   const policyTitleLine = policyHeader.locator('.rbh-drawer-detail-title-line');
   await expect(policyTitleLine.locator('.rbh-drawer-detail-title')).toHaveText('按访问时间降温');
   await expect(policyTitleLine.locator('.rbh-drawer-detail-status')).toContainText('已停用');
-  await expect(policyHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('策略 #42 · 修订 9切换其他修订');
+  await expect(policyHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('修订 9切换其他修订');
   await expect(policyHeader.locator('.ant-select-selection-item')).toHaveText('修订 9');
-  // 任务 38：详情头部只有关闭按钮，没有任何操作按钮或链接；顶部 banner 区块已删除。
+  // 详情头部仅保留切换修订和关闭抽屉两个按钮。
   await expect(policyHeader.getByRole('button')).toHaveCount(2);
   await expect(policyHeader.getByRole('button', { name: '关闭抽屉' })).toBeVisible();
   await expect(policyHeader.getByRole('link')).toHaveCount(0);
@@ -1124,7 +1124,7 @@ test('runs page coalesces delayed SSE refreshes without resetting its page numbe
     if (i === 8) await send('run', '99');
     await new Promise((resolve) => setTimeout(resolve, 80));
   }
-  await expect(page.getByRole('row').filter({ has: page.getByRole('cell', { name: '201', exact: true }) })).toContainText('规则 8 个');
+  await expect(page.getByRole('row').filter({ has: page.getByRole('cell', { name: '201', exact: true }) })).toContainText('8 个/0 B');
   await expect(page.locator('.ant-statistic-content-value').nth(2)).toHaveText('8');
   await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '2' })).toBeVisible();
   expect(reads.slice(initialReads).every((cursor) => cursor === '2')).toBe(true);
@@ -1134,7 +1134,7 @@ test('runs page coalesces delayed SSE refreshes without resetting its page numbe
   // resync 必须补偿当前页，即使没有匹配策略 ID 的增量事件。
   count = 10;
   await send('resync');
-  await expect(page.getByRole('row').filter({ has: page.getByRole('cell', { name: '201', exact: true }) })).toContainText('规则 10 个');
+  await expect(page.getByRole('row').filter({ has: page.getByRole('cell', { name: '201', exact: true }) })).toContainText('10 个/0 B');
   await expect(page.locator('.ant-statistic-content-value').nth(2)).toHaveText('10');
   await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '2' })).toBeVisible();
   await page.getByRole('button', { name: '上一页' }).click();

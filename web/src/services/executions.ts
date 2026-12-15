@@ -19,6 +19,7 @@ export interface RunHistory {
   state: string;
   startedAt: string | null;
   finishedAt?: string | null;
+  stateEventAt?: string | null;
   policyName: string | null;
   activationMode: string | null;
   policyMode: string | null;
@@ -86,10 +87,12 @@ export interface RunFilters {
   runId?: string;
   state?: string;
   activationMode?: string;
+  triggerSource?: 'scheduled' | 'manual';
 }
 
 export interface OperationFilters {
   state?: string;
+  processingOnly?: true;
   reason?: string;
   fid?: string;
   path?: string;
@@ -175,12 +178,13 @@ export function summarizeOperations(id: string, filters: OperationFilters, signa
   });
 }
 
-export function runReportUrl(id: string, { state, reason, fid, path: filePath, exceptionsOnly }: OperationFilters) {
+export function runReportUrl(id: string, { state, reason, fid, path: filePath, exceptionsOnly, processingOnly }: OperationFilters) {
   const params = new URLSearchParams();
   if (state) params.set('state', state);
   if (reason) params.set('reason', reason);
   if (fid) params.set('fid', fid);
   if (filePath) params.set('path', filePath);
+  if (processingOnly) params.set('processingOnly', 'true');
   const path = `/api/runs/${encodeURIComponent(id)}/reports/${exceptionsOnly ? 'exceptions' : 'run'}`;
   return params.size ? `${path}?${params}` : path;
 }
@@ -190,12 +194,15 @@ export function operationStateFilterKey(exceptionsOnly?: true) {
 }
 
 export function operationFilters(params: URLSearchParams, exceptionsOnly?: true): OperationFilters {
+  const state = params.get(operationStateFilterKey(exceptionsOnly)) ?? undefined;
+  const exceptionGroup = state === 'exceptions';
   return {
     fid: params.get('fid') ?? undefined,
     path: params.get('path') ?? undefined,
     reason: params.get('reason') ?? undefined,
-    state: params.get(operationStateFilterKey(exceptionsOnly)) ?? undefined,
-    exceptionsOnly,
+    state: state === 'processing' || exceptionGroup ? undefined : state,
+    processingOnly: state === 'processing' && !exceptionsOnly ? true : undefined,
+    exceptionsOnly: exceptionGroup ? true : exceptionsOnly,
   };
 }
 

@@ -122,9 +122,14 @@ test('execution history opens a pinned run and refreshes operations after dispat
   await expect(page.locator('.ant-pagination-item-active').filter({ hasText: '1' })).toBeVisible();
   await expect(page.getByRole('cell', { name: `${run.idExact}`, exact: true })).toBeVisible();
   const pendingRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: run.idExact, exact: true }) });
-  await expect(pendingRow).toContainText('已停止安排新迁移');
-  await expect(pendingRow.getByText('失败 1 个', { exact: true })).toBeVisible();
-  await expect(pendingRow.getByText('结果待确认 1 个', { exact: true })).toBeVisible();
+  await expect(pendingRow).toContainText('已结束');
+  await expect(pendingRow).toContainText('异常 2');
+  await pendingRow.getByRole('button', { name: '查看其他迁移指标' }).hover();
+  const summaryTable = page.locator('.rbh-migration-summary');
+  for (const label of ['失败', '结果待确认']) {
+    await expect(summaryTable.getByRole('row').filter({ hasText: label }).getByRole('cell').last()).toHaveText('1');
+  }
+  await page.mouse.move(0, 0);
   await expect(pendingRow.getByText('处理中', { exact: false })).toHaveCount(0);
   await expect(page.getByRole('cell', { name: '401', exact: true })).toHaveCount(0);
   // 回退只补一次首页请求（不是重复请求首页）+ 不带 beforeId。
@@ -166,113 +171,107 @@ test('execution history opens a pinned run and refreshes operations after dispat
   const listUrl = page.url();
   await idCell.click();
   await expect(page).toHaveURL(listUrl);
-  await pendingRow.getByRole('link', { name: /^运行 .+ 详情$/ }).click();
+  await pendingRow.locator('a[href*="#/runs/"]').first().click();
   // 运行详情不再是整页：列表之上打开 1000 抽屉，URL 落到 /runs/<id> 并保留列表筛选（policyName）。
-  const detail = drawerTitle(page, `运行 #${run.idExact}`);
+  const detail = drawerTitle(page, `${run.policyName} 修订 ${run.revisionExact}`);
   await expect(detail).toBeVisible();
-  // LISA 头部：运行图标 + 唯一标题 + 策略名副标题（fixture 无 startedAt，不拼假时间）。
+  // 头部以执行时的策略及修订版为唯一标题，fixture 无 startedAt，不拼假时间。
   const detailHeader = detail.locator('.rbh-drawer-detail-header');
   await expect(detailHeader.locator('.rbh-drawer-detail-icon')).toHaveCount(1);
-  await expect(detailHeader.getByRole('heading', { name: `运行 #${run.idExact}`, exact: true })).toHaveCount(1);
-  await expect(detailHeader.locator('.rbh-drawer-detail-title')).toHaveText(`运行 #${run.idExact}`);
-  await expect(detailHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('执行时的策略');
-  // 任务 38：详情头部只有关闭按钮，没有任何操作按钮或链接；运行控制在「执行总览」内容里。
+  await expect(detailHeader.getByRole('heading', { name: `${run.policyName} 修订 ${run.revisionExact}`, exact: true })).toHaveCount(1);
+  await expect(detailHeader.locator('.rbh-drawer-detail-title')).toHaveText(`${run.policyName} 修订 ${run.revisionExact}`);
+  await expect(detailHeader.locator('.rbh-drawer-detail-subtitle')).toContainText('手动触发实际迁移');
+  await expect(detailHeader.locator('time')).toHaveAttribute('datetime', run.createdAt);
   await expect(detailHeader.getByRole('button')).toHaveCount(1);
   await expect(detailHeader.getByRole('button', { name: '关闭抽屉' })).toBeVisible();
-  await expect(detailHeader.getByRole('link')).toHaveCount(0);
+  await expect(detailHeader.locator('.rbh-drawer-detail-title').getByRole('link')).toHaveCount(0);
+  await expect(detailHeader.getByRole('link', { name: '查看全部执行记录', exact: true })).toHaveAttribute('href', '#/runs?policyId=42');
+  await expect(detail.locator('.rbh-detail-meta').getByRole('link', { name: '查看全部执行记录', exact: true })).toHaveCount(0);
+  await expect(detail.locator('.rbh-detail-meta').getByRole('link', { name: `${run.policyName} 修订 ${run.revisionExact}`, exact: true })).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`#/runs/${run.idExact}\\?policyName=`));
   // 任务 37：运行详情内容浅灰底 + 单白卡；分区标题距抽屉边界约 32px，卡片只留 1px 分隔线。
   const runContent = detail.locator('.rbh-drawer-detail-content');
   await expect(detail.locator('.rbh-drawer-detail-body'))
     .toHaveCSS('background-color', 'rgb(247, 247, 247)');
   await expect(runContent).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  const runInfoCard = runContent.locator('.ant-card.rbh-card').first();
-  await expect(runInfoCard).toHaveCSS('border-top-width', '0px');
-  await expect(runInfoCard.locator('.ant-card-head')).toHaveCSS('border-bottom-width', '1px');
-  // 两个矩形在同一次页面执行中读取，避免 Drawer 动画推进导致跨帧坐标不可比。
-  await expect.poll(() => runInfoCard.locator('.ant-card-head-title').first().evaluate((title) => {
+  const report = runContent.locator('.rbh-finished-report');
+  await expect(report.locator('h2')).toHaveText(['运行报告', '异常报告']);
+  await expect.poll(() => report.locator('h2').first().evaluate((title) => {
     const drawer = title.closest('[role="dialog"]');
     if (!drawer) return Infinity;
     return Math.abs(title.getBoundingClientRect().x - drawer.getBoundingClientRect().x - 32);
   })).toBeLessThanOrEqual(2);
   // 列表与详情路由复用同一实例：打开详情不重取列表。
   await expectSettledCount(() => listQueries, listReadsBeforeOpen);
-  await expect(detail.locator('.rbh-detail-meta').getByText('已停止安排新迁移', { exact: true })).toBeVisible();
-  await expect(detail.getByText('还有 1 个文件的结果待确认')).toBeVisible();
-  await expect(detail.getByRole('link', { name: '执行时的策略 · 修订 3' }))
-    .toHaveAttribute('href', '#/policies/42/revisions/3');
+  await expect(detailHeader).toContainText('已结束');
+  await expect(report.locator('button[data-state="unknown"]')).toContainText('1 个');
   const logicalSize = detail.getByText('8 PiB', { exact: true });
   await expect(logicalSize).toBeVisible();
   await logicalSize.focus();
   await expect(page.getByRole('tooltip')).toHaveText('9,007,199,254,740,993 B');
-  await expect(runContent.getByRole('heading', { level: 2 })).toHaveText(['本轮结果', '评估结果', '文件处理', '运行时间线']);
-  const runMetadata = runContent.locator('.ant-descriptions')
-    .filter({ has: page.getByRole('heading', { name: '运行信息', exact: true }) });
-  for (const [label, value] of [['执行模式', '实际迁移'], ['触发来源', '手动触发'], ['策略模式', '持续运行']]) {
-    await expect(runInfoCard.getByText(label, { exact: true })).toHaveCount(0);
-    await expect(runMetadata.getByRole('cell', { name: `${label} : ${value}`, exact: true })).toBeVisible();
+  await expect(runContent.getByRole('heading', { name: '执行进程' })).toBeVisible();
+  const runMetadata = detail.locator('.rbh-run-context');
+  for (const [label, value] of [['执行模式', '实际迁移'], ['策略模式', '持续运行']]) {
+    await expect(runMetadata.getByText(`${label}：`, { exact: true }).locator('..')).toHaveText(`${label}：${value}`);
   }
-  await expect(runInfoCard.getByText('已迁移 0 个', { exact: true })).toBeVisible();
-  await expect(runInfoCard.getByText('结果待确认 1 个', { exact: true })).toBeVisible();
+  await expect(detailHeader.locator('.rbh-execution-trigger')).toHaveText('手动触发');
+  await expect(runContent.getByRole('heading', { name: '运行信息', exact: true })).toHaveCount(0);
+  await expect(report.locator('.rbh-report-summary .rbh-report-metric').first()).toContainText('2 个');
+  await expect(report.locator('button[data-state="failed"]')).toContainText('1 个');
   await expect(runContent.getByText('链接位于范围外')).toBeVisible();
-  await expect.poll(() => detail.getByRole('tabpanel', { name: '执行总览' })
+  await expect.poll(() => detail.getByRole('tabpanel', { name: '总览' })
     .evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await expect(runContent.getByText('已有 2 个文件的处理记录。')).toBeVisible();
-  await expect(runContent.getByText('符合迁移规则的文件数', { exact: true }).locator('..')).toHaveText('符合迁移规则的文件数1');
-  await expect(runContent.getByText('迁移前会再次检查文件是否仍符合条件。', { exact: false })).toBeVisible();
-  await expect(runContent.getByRole('progressbar')).toHaveCount(0);
-  await detail.getByRole('button', { name: '查看逐文件明细' }).click();
+  await expect(runContent.getByText('候选文件数', { exact: true }).locator('..')).toContainText('1 个');
+  await detail.getByRole('tab', { name: '迁移记录' }).click();
   await expect(page).toHaveURL(new RegExp(`#/runs/${run.idExact}\\?policyName=.*tab=operations`));
-  // 任务 38：逐文件明细表操作列前移到第二列，与 FID 列一起冻结。
+  // 文件名固定在最左侧，文件大小紧随其后。
   const operationTable = detail.locator('.console-table .ant-table');
   await expect(operationTable.getByRole('columnheader')).toHaveText([
-    'FID / 文件系统', '操作', '处理方式', '处理结果', '检查时记录的路径', '原因', '文件大小',
+    '文件', '文件大小', '路径', '处理方式', '处理结果', '原因', 'FID / 文件系统',
   ]);
   const operationFixedHeaders = operationTable.locator('.ant-table-thead .ant-table-cell-fix-left');
-  await expect(operationFixedHeaders).toHaveCount(2);
-  await expect(operationFixedHeaders.nth(0)).toContainText('FID / 文件系统');
-  await expect(operationFixedHeaders.nth(1)).toHaveText('操作');
-  await detail.getByLabel('文件 FID').fill(file.fid);
-  await detail.getByRole('button', { name: '查询', exact: true }).click();
+  await expect(operationFixedHeaders).toHaveCount(1);
+  await expect(operationFixedHeaders).toHaveText('文件');
+  await operationTable.getByRole('columnheader', { name: /FID/ }).locator('.ant-table-filter-trigger').click();
+  await page.getByLabel('文件 FID').fill(file.fid);
+  await page.getByLabel('文件 FID').press('Enter');
+  await expect(detail.getByText(`FID：${file.fid}`, { exact: true })).toBeVisible();
   await expect(detail.getByRole('row').filter({ hasText: file.fid })).toContainText('结果待确认');
   await expect(detail.getByText('正在确认迁移结果', { exact: true })).toBeVisible();
 
   await page.reload();
   await expect(detail).toBeVisible();
-  await expect(detail.getByRole('tab', { name: '逐文件明细' })).toHaveAttribute('aria-selected', 'true');
-  await expect(detail.getByLabel('文件 FID')).toHaveValue(file.fid);
-  await detail.getByRole('tab', { name: '执行总览' }).click();
+  await expect(detail.getByRole('tab', { name: '迁移记录' })).toHaveAttribute('aria-selected', 'true');
+  await expect(detail.getByText(`FID：${file.fid}`, { exact: true })).toBeVisible();
+  await detail.getByRole('tab', { name: '总览' }).click();
   await expect(page).toHaveURL(/[?&]fid=/);
-  await detail.getByRole('button', { name: '查看异常明细' }).click();
-  await expect(detail.getByRole('tab', { name: '异常明细' })).toHaveAttribute('aria-selected', 'true');
-  await expect(detail.getByLabel('文件 FID')).toHaveValue('');
-  await expect(page).toHaveURL(new RegExp(`#/runs/${run.idExact}\\?policyName=[^&]+&tab=exceptions$`));
-  await detail.getByRole('tab', { name: '逐文件明细' }).click();
+  await report.locator('button[data-state="failed"]').click();
+  await expect(page).toHaveURL(/operationState=failed/);
+  await expect(page).not.toHaveURL(/[?&]fid=/);
+  await detail.getByRole('button', { name: '重置筛选' }).click();
   await detail.getByRole('button', { name: '下一页' }).click();
   await expect(detail.getByRole('row').filter({ hasText: file.fid })).toContainText('结果待确认');
   const initialReads = runQueries;
   reconciled = true;
   failMetadata = true;
-  // 页头「刷新」是列表页唯一的刷新入口（点在抽屉外会关抽屉）；
-  // 运行自身的刷新由抽屉标题行的「刷新运行」承担，且保持在当前分页。
-  await detail.getByRole('button', { name: '刷新运行' }).click();
-  await expect(detail.getByText('刷新运行状态失败')).toBeVisible();
+  // 已停止调度但仍有待确认文件，后台刷新失败时保留上一次元数据和当前页。
+  await expect(detail.getByText('刷新运行状态失败')).toBeVisible({ timeout: 12_000 });
   await expect(detail.getByRole('row').filter({ hasText: file.fid })).toContainText('已迁移');
-  await expect(detail.getByText('第 2 页')).toBeVisible();
+  await expect(detail.locator('.ant-pagination-item-active')).toHaveText('2');
   failMetadata = false;
-  await detail.getByRole('button', { name: '刷新运行' }).click();
+  await expect(detail.getByText('刷新运行状态失败')).toHaveCount(0, { timeout: 12_000 });
   await expect(detail.getByRole('row').filter({ hasText: file.fid })).toContainText('已迁移');
-  await expect(detail.getByText('第 2 页')).toBeVisible();
+  await expect(detail.locator('.ant-pagination-item-active')).toHaveText('2');
   expect(runQueries).toBeGreaterThan(initialReads);
-  await expect(detail.getByText('还有 1 个文件的结果待确认')).toHaveCount(0);
-  await detail.getByRole('button', { name: '查看文件结果' }).click();
+  await detail.getByRole('button', { name: file.fid, exact: true }).click();
   const details = page.getByRole('dialog', { name: '文件结果' });
   await expect(details).toContainText('计划目标池');
   await expect(details).toContainText('核实时所在池');
   await expect(details).toContainText('8、9');
   await details.press('Escape');
-  await detail.getByRole('tab', { name: '执行总览' }).click();
-  await expect(detail.locator('.rbh-detail-meta').getByText('已结束', { exact: true })).toBeVisible();
+  await detail.getByRole('tab', { name: '总览' }).click();
+  await expect(detailHeader).toContainText('已结束');
+  await expect(report.locator('button[data-state="unknown"]')).toContainText('0 个');
   await expect(detail.locator('.ant-timeline').getByText('已停止安排新迁移', { exact: true })).toBeVisible();
 
   const listReadsBeforeClose = listQueries;
@@ -300,21 +299,46 @@ test('a preview run shows evaluation without dispatch on mobile', async ({ page 
     directoryScope: { excludedByReason: { link_outside_scope: 3 }, deferredByReason: { incomplete_link_evidence: 1 } },
   } }));
   await page.route('**/api/runs/502/telemetry', (route) => route.fulfill({ json: { controls: [], completions: [] } }));
+  await page.route('**/api/policies/42/revisions/3', route => route.fulfill({ status: 404, json: { error: '未模拟' } }));
 
   await page.goto('/console/#/runs/502');
-  const detail = drawerTitle(page, '运行 #502');
-  await expect(detail.getByText('评估完成，未移动文件。', { exact: false })).toBeVisible();
-  await expect(detail.getByRole('heading', { name: '评估结果' })).toBeVisible();
-  await expect(detail.getByText('符合迁移规则的文件数')).toBeVisible();
-  await expect(detail.getByText('已确认不符合目录范围（文件数）', { exact: true })).toBeVisible();
-  await expect(detail.getByText('暂无法确认是否符合目录范围（文件数）', { exact: true })).toBeVisible();
+  const detail = drawerTitle(page, `${run.policyName} 修订 ${run.revisionExact}`);
+  await expect(detail.getByText('「只评估」模式下不会执行文件迁移。', { exact: true })).toBeVisible();
+  await expect(detail.getByText('候选文件数', { exact: true }).locator('..')).toContainText('105 个');
+  const scope = detail.getByRole('heading', { name: '目录范围检查' }).locator('..');
+  await expect(scope.getByText('链接位于范围外', { exact: true }).locator('..').getByRole('definition')).toHaveText('3');
+  await expect(scope.getByText('无法确认文件的所有路径', { exact: true }).locator('..').getByRole('definition')).toHaveText('1');
+  await expect(scope.locator('summary')).toHaveCount(0);
+  await detail.getByRole('img', { name: '评估结果说明' }).focus();
+  await expect(page.getByRole('tooltip', { name: '符合迁移规则的候选文件统计。', exact: true })).toBeVisible();
+  const subtitle = detail.locator('.rbh-run-subtitle');
+  const status = subtitle.locator('.rbh-execution-state-capsule');
+  await expect(status).toHaveText('评估完成');
+  await expect(status).toHaveCSS('font-weight', '700');
+  await expect(subtitle.locator(':scope > *').first()).toHaveText('评估完成');
+  await expect(subtitle.locator('.rbh-run-time-description')).toHaveText(/^于 .+ 触发执行$/);
+  await expect(detail.locator('.rbh-drawer-detail-header .rbh-execution-trigger')).toHaveText('手动触发');
+  await expect(detail.locator('.rbh-run-context')).toHaveText('执行模式：只评估策略模式：持续运行');
+  await expect(detail.getByRole('heading', { name: '策略与触发', exact: true })).toHaveCount(0);
+  const [noticeBox, statusBox] = await Promise.all([
+    detail.getByRole('status', { name: '提示' }).boundingBox(),
+    status.boundingBox(),
+  ]);
+  expect(noticeBox!.y).toBeGreaterThanOrEqual(statusBox!.y + statusBox!.height);
+  expect(await subtitle.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await expect(detail.getByRole('button', { name: '刷新执行详情' })).toHaveCount(0);
   await expect(detail.getByRole('progressbar')).toHaveCount(0);
   await expect(detail.getByRole('heading', { name: '文件处理' })).toHaveCount(0);
-  const panel = detail.getByRole('tabpanel', { name: '执行总览' });
+  await expect(detail.locator('.rbh-capacity-results-card')).toHaveCount(0);
+  const panel = detail.getByRole('tabpanel', { name: '总览' });
   expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
 
-test('an enforced run deferred before evaluation reports zero operations', async ({ page }) => {
+test('an enforced run deferred before evaluation shows why migration did not start', async ({ page }) => {
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: {
+    total: 0, running: 0, queued: 0, paused: 0, ended: 0, exceptionRuns: 0,
+  } }));
+  await page.route('**/api/policies/42/revisions/3', route => route.fulfill({ status: 404, json: { error: '未模拟' } }));
   await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
   await page.route('**/api/runs/503', (route) => route.fulfill({ json: {
     ...run, idExact: '503', state: 'deferred', triggerSource: 'scheduled', candidateCount: null,
@@ -324,11 +348,19 @@ test('an enforced run deferred before evaluation reports zero operations', async
   await page.route('**/api/runs/503/telemetry', (route) => route.fulfill({ json: { controls: [], completions: [] } }));
 
   await page.goto('/console/#/runs/503');
-  const detail = drawerTitle(page, '运行 #503');
-  await expect(detail.getByText('源池使用率还没达到启动阈值，本轮暂缓。')).toBeVisible();
+  const detail = drawerTitle(page, `${run.policyName} 修订 ${run.revisionExact}`);
+  const notice = detail.getByRole('status', { name: '执行受阻' });
+  await expect(notice).toHaveText('源池使用率未达到启动阈值，执行已暂缓。当前评估尚未完成，未进入迁移阶段。');
+  await expect(notice.locator('.rbh-run-reason-indicator, [tabindex]')).toHaveCount(0);
   await expect(detail.getByText('本轮没有评估结果。')).toBeVisible();
-  await expect(detail.getByText('已迁移 0 个', { exact: true })).toBeVisible();
-  await expect(detail.getByText('还没有文件处理记录。')).toBeVisible();
+  await expect(detail.locator('.rbh-finished-report h2')).toHaveText(['运行报告', '异常报告']);
+  await expect(detail.locator('.rbh-report-metric strong')).toHaveText(['–', '–', '–']);
+  await expect(detail.locator('.rbh-report-exceptions button')).toHaveText(['本轮跳过–', '失败–', '结果待确认–']);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => notice.evaluate(element =>
+    element.querySelector('.rbh-run-notice-message')!.clientHeight > 22
+    && element.scrollWidth <= element.clientWidth)).toBe(true);
+  await expect(notice).toHaveText('源池使用率未达到启动阈值，执行已暂缓。当前评估尚未完成，未进入迁移阶段。');
 });
 
 test('clicking a run row opens the detail drawer once and keeps inline links intact', async ({ page }) => {
@@ -368,10 +400,13 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   await expect(row(second.idExact)).toContainText('等待其他 Lustre 操作完成');
   await expect(first).toHaveCSS('cursor', 'pointer');
   await expect(first.getByRole('cell').first()).toHaveCSS('cursor', 'text');
-  await expect(first.getByRole('link', { name: `运行 ${wideId} 详情`, exact: true })).toHaveText('详情');
-  const firstRevision = first.getByRole('link', { name: /a{253}/ });
-  const secondRevision = row(second.idExact).getByRole('link', { name: '第二条策略 · 修订 1', exact: true });
-  const revisionTooltip = page.getByRole('tooltip').filter({ hasText: '点击查看修订版策略详情' });
+  await expect(first.locator('a[href*="#/runs/"]')).toHaveAttribute('href', new RegExp(`#/runs/${wideId}\\?`));
+  await expect(row(second.idExact)).toContainText('实际执行');
+  const firstLabel = `${'a'.repeat(253)} 修订 ${wideId}`;
+  const firstRevision = first.getByRole('link', { name: `${firstLabel}，执行记录 #${wideId}`, exact: true });
+  await expect(first.getByRole('link', { name: `跳转查看策略详情，${firstLabel}`, exact: true })).toBeVisible();
+  const secondRevision = row(second.idExact).getByRole('link', { name: `第二条策略 修订 1，执行记录 #${second.idExact}`, exact: true });
+  const revisionTooltip = page.getByRole('tooltip').filter({ hasText: '查看记录详情' });
   const filteredUrl = page.url();
   await secondRevision.hover();
   await expect(revisionTooltip).toBeVisible();
@@ -383,8 +418,8 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   for (const width of [320, 390, 576, 600, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     for (const id of [wideId, second.idExact]) {
-      const action = row(id).getByRole('link', { name: `运行 ${id} 详情`, exact: true });
-      await expect(action).toHaveText('详情');
+      const action = row(id).locator('a[href*="#/runs/"]');
+      await expect(action).toHaveAttribute('href', new RegExp(`#/runs/${id}\\?`));
       await expect.poll(() => action.evaluate((el) => {
         const table = el.closest('.ant-table-content')!;
         const container = table.getBoundingClientRect();
@@ -474,23 +509,24 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   await filterByHeader('运行状态', '已结束');
   await expect(page).toHaveURL(/runState=finished/);
   await expect.poll(() => listRequests.at(-1)?.get('state')).toBe('finished');
-  // 列头「触发 / 模式」同理：activationMode 写回 URL，与已有 state 并存。
-  await filterByHeader('触发 / 模式', '实际迁移或执行');
+  // 列头「执行模式」同理：activationMode 写回 URL，与已有 state 并存。
+  await filterByHeader('执行模式', '实际执行（含迁移）');
   await expect(page).toHaveURL(/activationMode=enforced/);
   await expect(page).toHaveURL(/runState=finished/);
   await expect.poll(() => listRequests.at(-1)?.get('activationMode')).toBe('enforced');
   await expect.poll(() => listRequests.at(-1)?.get('state')).toBe('finished');
 
-  // 点非链接单元格（运行状态列）→ 整行打开 850 抽屉，URL 带 id 并保留列表筛选。
-  await first.getByRole('cell', { name: '已结束', exact: true }).click();
-  const detail = drawerTitle(page, `运行 #${wideId}`);
+  // 点非链接单元格（运行状态列）→ 整行打开 1000 抽屉，URL 带 id 并保留列表筛选。
+  await first.getByRole('cell').nth(3).click();
+  const detail = drawerTitle(page, `${run.policyName} 修订 ${run.revisionExact}`);
   await expect(detail).toBeVisible();
-  // LISA 头部：运行图标 + 唯一标题 + 策略名副标题（fixture 无 startedAt，不拼假时间）。
+  // 头部以执行时的策略及修订版为唯一标题，fixture 无 startedAt，不拼假时间。
   const detailHeader = detail.locator('.rbh-drawer-detail-header');
   await expect(detailHeader.locator('.rbh-drawer-detail-icon')).toHaveCount(1);
-  await expect(detailHeader.getByRole('heading', { name: `运行 #${wideId}`, exact: true })).toHaveCount(1);
-  await expect(detailHeader.locator('.rbh-drawer-detail-title')).toHaveText(`运行 #${wideId}`);
-  await expect(detailHeader.locator('.rbh-drawer-detail-subtitle')).toHaveText('执行时的策略');
+  await expect(detailHeader.getByRole('heading', { name: `${run.policyName} 修订 ${run.revisionExact}`, exact: true })).toHaveCount(1);
+  await expect(detailHeader.locator('.rbh-drawer-detail-title')).toHaveText(`${run.policyName} 修订 ${run.revisionExact}`);
+  await expect(detailHeader.locator('.rbh-drawer-detail-subtitle')).toContainText('手动触发实际迁移');
+  await expect(detailHeader.locator('time')).toHaveAttribute('datetime', run.createdAt);
   await expect.poll(() => detailReads.length).toBe(1);
   const target = await page.evaluate(() => window.location.hash);
   expect(target.startsWith(`#/runs/${wideId}?`)).toBe(true);
@@ -501,7 +537,7 @@ test('clicking a run row opens the detail drawer once and keeps inline links int
   await expect(detail).toHaveCount(0);
 
   // 点行内策略链接：由链接自己的导航生效，整行 handler 不得再补一次运行详情导航。
-  await secondRevision.click();
+  await row(second.idExact).getByRole('link', { name: '跳转查看策略详情' }).click();
   await expect(page).toHaveURL(/#\/policies\/43\/revisions\/1/);
   expect(detailReads).toEqual([wideId]);
 });
@@ -531,9 +567,68 @@ test.describe('run history on a touch device', () => {
     await expect(page).toHaveURL(/#\/runs$/);
     await preview.tap();
     await expect(popover).toBeHidden();
-    await page.getByRole('link', { name: `${policyName} · 修订 3`, exact: true }).tap();
-    await expect(page).toHaveURL(/#\/policies\/42\/revisions\/3$/);
+    await page.getByRole('link', { name: '跳转查看策略详情' }).first().tap();
+    await expect(page).toHaveURL(/#\/policies\/42\/revisions\/3\?policy=42$/);
   });
+});
+
+test('run list keeps cancel inline and exports both reports from more actions or directly', async ({ page }) => {
+  const states = ['queued', 'running', 'paused', 'deferred', 'cancelled', 'finished', 'previewed'];
+  const items = states.map((state, i) => ({
+    ...run, state, idExact: i ? String(i) : run.idExact,
+    activationMode: state === 'previewed' ? 'preview' : 'enforced',
+  }));
+  await page.route(/\/api\/runs\/summary(?:\?|$)/, (route) => route.fulfill({
+    json: { total: 7, queued: 1, running: 1, paused: 1, ended: 4 },
+  }));
+  await page.route(/\/api\/runs(?:\?|$)/, (route) => route.fulfill({ json: { items, nextCursor: null } }));
+  const requests: string[] = [];
+  let fail = true;
+  await page.route('**/api/runs/*/reports/**', (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url.pathname + url.search);
+    if (fail && url.pathname.endsWith('/exceptions')) return route.fulfill({ status: 503 });
+    return route.fulfill({ json: { run, operations: [], exceptionsOnly: url.pathname.endsWith('/exceptions') } });
+  });
+  await page.goto('/console/#/runs');
+  const rows = page.locator('tr[data-row-key]');
+  await expect(rows.getByRole('button', { name: '导出报告' })).toHaveCount(4);
+  await expect(rows.getByRole('button', { name: '更多操作' })).toHaveCount(3);
+  await expect(rows.getByRole('button', { name: '取消', exact: true })).toHaveCount(3);
+  for (const item of items.slice(0, 3)) {
+    const actions = page.locator(`tr[data-row-key="${item.idExact}"] .rbh-run-list-actions`);
+    await expect(actions.getByRole('button')).toHaveText([item.state === 'paused' ? '恢复' : '暂停', '取消', '']);
+    await expect(actions.getByRole('button', { name: '取消' })).toHaveCSS('color', 'rgb(42, 104, 191)');
+  }
+  const row = rows.filter({ hasText: run.idExact });
+  await row.getByRole('button', { name: '取消' }).click();
+  await page.getByRole('dialog', { name: '取消' }).getByRole('button', { name: '返回' }).click();
+
+  const downloads: string[] = [];
+  page.on('download', (download) => downloads.push(download.suggestedFilename()));
+  const more = row.getByRole('button', { name: '更多操作' });
+  const button = page.getByRole('menuitem', { name: '导出报告' });
+  await more.click();
+  await expect(button.getByText('导出报告', { exact: true })).toHaveCSS('color', 'rgb(42, 104, 191)');
+  await button.click();
+  await expect(page.getByText(/报告导出失败/)).toBeVisible();
+  expect(downloads).toEqual([]);
+  fail = false;
+  const ready = page.waitForEvent('download');
+  await more.click();
+  await button.click();
+  const archive = await ready;
+  const zip = await readFile(await archive.path());
+  expect(downloads).toEqual([`run-${run.idExact}-reports.zip`]);
+  expect(zip.includes(`run-${run.idExact}.json`)).toBe(true);
+  expect(zip.includes(`run-${run.idExact}-exceptions.json`)).toBe(true);
+  const pair = ['run', 'exceptions'].map((kind) => `/api/runs/${run.idExact}/reports/${kind}`);
+  expect(requests).toEqual([...pair, ...pair]);
+  const direct = page.waitForEvent('download');
+  await page.locator('tr[data-row-key="5"]').getByRole('button', { name: '导出报告' }).click();
+  expect((await direct).suggestedFilename()).toBe('run-5-reports.zip');
+  expect(requests.slice(-2)).toEqual(['/api/runs/5/reports/run', '/api/runs/5/reports/exceptions']);
+  expect(page.url()).toMatch(/#\/runs$/);
 });
 
 test('runs page and active run controls omit operator approval UI while keeping pause, resume, and cancel', async ({ page }) => {
@@ -573,29 +668,30 @@ test('runs page and active run controls omit operator approval UI while keeping 
   await expect(page.locator('.ant-table-filter-dropdown:visible').getByText('待人工审批')).toHaveCount(0);
   await page.keyboard.press('Escape');
 
-  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '501', exact: true }) }).getByRole('link', { name: /^运行 .+ 详情$/ }).click();
+  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '501', exact: true }) }).locator('a[href*="#/runs/"]').first().click();
   // 列表行和运行详情抽屉同屏都会渲染触发来源，断言限定在抽屉里，避免与列表重名命中。
-  const runDrawer = drawerTitle(page, '运行 #501');
+  const runDrawer = drawerTitle(page, `${run.policyName} 修订 ${run.revisionExact}`);
   await expect(runDrawer.getByText('请求人')).toHaveCount(0);
-  await expect(runDrawer.getByText('触发来源')).toBeVisible();
-  await expect(runDrawer.getByText('手动触发')).toBeVisible();
-  await expect(runDrawer.getByText('已有 1 个文件的处理记录。')).toBeVisible();
-  await expect(runDrawer.getByText('符合迁移规则的文件数', { exact: true }).locator('..')).toHaveText('符合迁移规则的文件数105');
+  await expect(runDrawer.locator('.rbh-run-context').getByText('执行模式：', { exact: true })).toBeVisible();
+  await expect(runDrawer.locator('.rbh-drawer-detail-header .rbh-execution-trigger')).toHaveText('手动触发');
+  await expect(runDrawer.locator('.rbh-capacity-results-total')).toContainText('总计 1 个文件记录');
+  await expect(runDrawer.getByText('候选文件数', { exact: true }).locator('..')).toContainText('105 个');
   await expect(runDrawer.getByRole('progressbar')).toHaveCount(0);
   await expect(runDrawer.getByText('本次批准人')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '批准本次运行' })).toHaveCount(0);
-  await page.getByRole('button', { name: '暂停', exact: true }).click();
-  await page.getByRole('dialog', { name: '暂停' }).getByRole('button', { name: '暂停', exact: true }).click();
-  await expect(page.getByRole('button', { name: '恢复', exact: true })).toBeVisible();
-  const timeline = runDrawer.locator('.ant-card').filter({ has: page.getByRole('heading', { name: '运行时间线' }) });
-  await expect(timeline.getByText('操作员暂停', { exact: true })).toBeVisible();
-  await expect(page.getByText('操作员暂停（', { exact: false })).toHaveCount(0);
-  await page.getByRole('button', { name: '恢复', exact: true }).click();
-  await page.getByRole('dialog', { name: '恢复' }).getByRole('button', { name: '恢复', exact: true }).click();
-  await expect(page.getByRole('button', { name: '暂停', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '取消本轮', exact: true }).click();
-  await page.getByRole('dialog', { name: '取消本轮' }).getByRole('button', { name: '取消本轮', exact: true }).click();
-  await expect(page.getByRole('button', { name: '取消本轮', exact: true })).toHaveCount(0);
+  const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: '501', exact: true }) });
+  await runDrawer.getByRole('button', { name: '关闭抽屉' }).click();
+  for (const label of ['暂停', '恢复', '取消']) {
+    await row.getByRole('button', { name: label, exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: label, exact: true });
+    await dialog.getByRole('button', { name: label, exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(row).toContainText(label === '暂停' ? '已暂停' : label === '恢复' ? '处理中' : '已取消');
+  }
+  await expect(row.getByRole('button', { name: '取消', exact: true })).toHaveCount(0);
+  await row.locator('a[href*="#/runs/"]').click();
+  await expect(runDrawer.locator('.ant-timeline')).toContainText('操作员暂停');
+  await expect(runDrawer.getByText('操作员暂停（', { exact: false })).toHaveCount(0);
   expect(controls).toEqual(['pause', 'resume', 'cancel']);
 });
 
@@ -632,44 +728,50 @@ test('the built console reads a recorded run and file evidence from the daemon',
   expect(record).toBeDefined();
 
   await page.goto(`/console/#/runs?policyId=${record.policyIdExact}`);
-  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: record.idExact, exact: true }) }).getByRole('link', { name: /^运行 .+ 详情$/ }).click();
-  const detail = drawerTitle(page, `运行 #${record.idExact}`);
+  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: record.idExact, exact: true }) }).locator('a[href*="#/runs/"]').first().click();
+  const detail = drawerTitle(page, `${record.policyName} 修订 ${record.revisionExact}`);
   await expect(detail).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`#/runs/${record.idExact}\\?policyId=${record.policyIdExact}`));
-  const revisionLink = detail.getByRole('link', { name: `${record.policyName} · 修订 ${record.revisionExact}` });
+  const revisionLink = page.locator('.rbh-runs-table-plain').getByRole('link', { name: /^跳转查看策略详情，.+ 修订 \d+$/ }).first();
   await expect(revisionLink).toBeVisible();
-  await detail.getByRole('tab', { name: '逐文件明细' }).click();
+  await detail.getByRole('tab', { name: /迁移记录|操作记录/ }).click();
   await detail.getByRole('button', { name: '下一页' }).click();
-  await expect(detail.getByText('第 2 页')).toBeVisible();
-  await detail.getByLabel('文件 FID').fill('0x200000401:0x66:0x0');
-  await detail.getByLabel('原因码包含').fill('layout_swap');
-  await detail.getByRole('button', { name: '查询', exact: true }).click();
+  await expect(detail.locator('.ant-pagination-item-active')).toHaveText('2');
+  async function filterColumn(column: string, label: string, value: string) {
+    await detail.getByRole('columnheader', { name: column }).locator('.ant-table-filter-trigger').click();
+    await page.getByLabel(label).fill(value);
+    await page.getByLabel(label).press('Enter');
+  }
+  await filterColumn('FID / 文件系统', '文件 FID', '0x200000401:0x66:0x0');
+  await filterColumn('原因', '筛选原因码', 'layout_swap');
   await expect(detail.getByRole('row').filter({ hasText: '[0x200000401:0x66:0x0]' })).toContainText('失败');
-  await expect(detail.getByText('第 1 页')).toBeVisible();
+  await expect(detail.locator('.ant-pagination-item-active')).toHaveText('1');
   await page.reload();
   await expect(detail).toBeVisible();
-  await expect(detail.getByLabel('原因码包含')).toHaveValue('layout_swap');
+  await expect(detail.getByText('原因包含：layout_swap', { exact: true })).toBeVisible();
   await detail.getByRole('button', { name: '重置筛选' }).click();
   await detail.getByRole('row').filter({ hasText: '[0x200000401:0x1:0x0]' })
-    .getByRole('button', { name: '查看文件结果' }).click();
+    .locator('.rbh-operation-file-name').click();
   const drawer = page.getByRole('dialog', { name: '文件结果' });
   await expect(drawer).toContainText('计划源池');
   await expect(drawer).toContainText('hot');
   await expect(drawer).toContainText('8、9');
   await drawer.press('Escape');
 
-  await detail.getByRole('tab', { name: '异常明细' }).click();
+  await page.goto(`/console/#/runs/${record.idExact}?tab=exceptions`);
   await expect(detail.getByRole('row').filter({ hasText: '[0x200000401:0x66:0x0]' })).toContainText('失败');
   await expect(detail.getByRole('row').filter({ hasText: '[0x200000401:0x1:0x0]' })).toHaveCount(0);
+  await filterColumn('原因', '筛选原因码', 'layout_swap');
+  await expect(detail.getByText('原因包含：layout_swap', { exact: true })).toBeVisible();
+  await page.goto(`/console/#/runs/${record.idExact}?tab=report&reason=layout_swap`);
   const reasonSummary = detail.getByRole('table').filter({
     has: page.getByRole('columnheader', { name: '操作数', exact: true }),
   });
   const reason = reasonSummary.getByRole('row').filter({
     has: page.getByRole('cell', { name: 'layout_swap_failed', exact: true }),
   });
+  await expect(reason).toHaveCount(1);
   await expect(reason.getByRole('cell', { name: '1', exact: true })).toBeVisible();
-  await detail.getByLabel('原因码包含').fill('layout_swap');
-  await detail.getByRole('button', { name: '查询', exact: true }).click();
   const anomalyDownload = page.waitForEvent('download');
   await detail.getByRole('link', { name: '导出异常报告' }).click();
   const anomalies = await anomalyDownload;
@@ -678,15 +780,12 @@ test('the built console reads a recorded run and file evidence from the daemon',
   expect(anomalyReport.scope.filters).toMatchObject({ exceptionsOnly: true, reasonContains: 'layout_swap' });
   expect(anomalyReport.operations).toHaveLength(1);
   expect(anomalyReport.operations[0]).toMatchObject({ fid: '[0x200000401:0x66:0x0]', state: 'failed', finishedAt: null });
-  await detail.getByRole('tab', { name: '报告', exact: true }).click();
+  await page.goto(`/console/#/runs/${record.idExact}?tab=report&reason=layout_swap`);
   await expect(detail.getByText('原因包含「layout_swap」')).toHaveCount(2);
   await expect(detail.getByRole('link', { name: '导出运行报告' }))
     .toHaveAttribute('href', `/api/runs/${record.idExact}/reports/run?reason=layout_swap`);
   await expect(detail.getByRole('cell', { name: '文件结果数 : 1', exact: true })).toHaveCount(2);
-  await detail.getByRole('tab', { name: '异常明细' }).click();
-  await detail.getByRole('button', { name: '重置筛选' }).click();
-
-  await detail.getByRole('tab', { name: '报告', exact: true }).click();
+  await page.goto(`/console/#/runs/${record.idExact}?tab=report`);
   const totalSize = detail.getByText('816 PiB', { exact: true });
   await expect(totalSize).toBeVisible();
   await totalSize.focus();
@@ -702,6 +801,7 @@ test('the built console reads a recorded run and file evidence from the daemon',
   expect(new Set(report.operations.map((operation: { filesystem: string }) => operation.filesystem)))
     .toEqual(new Set([report.policyRevision.definition.spec.target.filesystem]));
   expect(report.operations.at(-1).completionEvidence).toEqual(evidence);
+  await detail.getByRole('button', { name: '关闭抽屉', exact: true }).click();
   await revisionLink.click();
   const revision = drawerTitle(page, record.policyName);
   await expect(revision).toBeVisible();
@@ -743,8 +843,8 @@ test('closing a run opened from the second page keeps the page number', async ({
   const readsBeforeOpen = listRequests.length;
   const pageTwoFilters = new URLSearchParams(listRequests.at(-1)!);
 
-  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '701', exact: true }) }).getByRole('link', { name: /^运行 .+ 详情$/ }).click();
-  const detail = drawerTitle(page, '运行 #701');
+  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '701', exact: true }) }).locator('a[href*="#/runs/"]').first().click();
+  const detail = drawerTitle(page, `${second.policyName} 修订 ${second.revisionExact}`);
   await expect(detail).toBeVisible();
   // 打开详情不重取列表。
   await expect.poll(() => listRequests.length).toBe(readsBeforeOpen);
@@ -775,12 +875,6 @@ test('closing a paused run refreshes statistics and the list row together', asyn
   await page.route('**/api/runs/501/telemetry', (route) => route.fulfill({
     json: { controls: [], completions: [] },
   }));
-  await page.route('**/api/runs/501/control', (route) => {
-    const { action } = route.request().postDataJSON() as { action: string };
-    state = action === 'pause' ? 'paused' : action === 'resume' ? 'running' : 'cancelled';
-    return route.fulfill({ status: 204 });
-  });
-
   await page.goto('/console/#/runs');
   const stats = page.locator('.rbh-stat-inline');
   const stat = (label: string) => stats.locator('.ant-statistic')
@@ -788,12 +882,11 @@ test('closing a paused run refreshes statistics and the list row together', asyn
   await expect(stat('处理中')).toHaveText('1');
   await expect(stat('已暂停')).toHaveText('0');
 
-  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '501', exact: true }) }).getByRole('link', { name: /^运行 .+ 详情$/ }).click();
-  const detail = drawerTitle(page, '运行 #501');
+  await page.getByRole('row').filter({ has: page.getByRole('cell', { name: '501', exact: true }) }).locator('a[href*="#/runs/"]').first().click();
+  const detail = drawerTitle(page, `${run.policyName} 修订 ${run.revisionExact}`);
   await expect(detail).toBeVisible();
-  await page.getByRole('button', { name: '暂停', exact: true }).click();
-  await page.getByRole('dialog', { name: '暂停' }).getByRole('button', { name: '暂停', exact: true }).click();
-  await expect(detail.getByRole('button', { name: '恢复', exact: true })).toBeVisible();
+  // 模拟另一位操作员在抽屉打开期间暂停，关闭后列表和统计必须同时更新。
+  state = 'paused';
 
   await detail.getByRole('button', { name: '关闭抽屉' }).click();
   await expect(detail).toHaveCount(0);
@@ -803,6 +896,704 @@ test('closing a paused run refreshes statistics and the list row together', asyn
   await expect(page.getByRole('row').filter({ hasText: '501' })).toContainText('已暂停');
 });
 
+
+test('overview includes the run reason in the phase message and preserves the notice level', async ({ page }) => {
+  test.setTimeout(90_000); // 逐条切换 65 个运行场景，包含多次抽屉和页签渲染。
+  const startedAt = '2026-11-28T06:16:00Z';
+  const unknown = 'unrecognized:' + 'x'.repeat(300);
+  const validationMessage = 'namespace root FID: ' + 'x'.repeat(300);
+  const records = [
+    { state: 'paused', reason: 'paused_by_operator', startedAt },
+    { state: 'paused', reason: 'error_rate_limit', startedAt },
+    { state: 'deferred', reason: 'execution_backend_unavailable', startedAt },
+    { state: 'running', reason: null, startedAt },
+    { state: 'running', reason: unknown, startedAt },
+    { state: 'previewed', activationMode: 'preview', reason: null, startedAt },
+    { state: 'finished', reason: 'policy_run_budget', startedAt },
+    { state: 'paused', reason: 'paused_by_operator', startedAt: null },
+    { state: 'paused', reason: 'paused_by_operator', activationMode: 'preview', startedAt },
+    { state: 'paused', reason: null, isPoolMigration: false, startedAt },
+    { state: 'deferred', reason: 'target_pool_free_space_below_minimum' },
+    { state: 'queued', reason: null },
+    { state: 'running', reason: 'migration_reconciliation_pending', startedAt },
+    { state: 'running', reason: 'migration_preflight_pending', startedAt },
+    { state: 'cancelled', reason: 'cancelled_by_operator', startedAt },
+    { state: 'cancelled', reason: 'cancelled_by_operator', startedAt: null },
+    { state: 'queued', activationMode: 'preview', reason: null },
+    { state: 'cancelled', activationMode: 'preview', reason: 'cancelled_by_operator' },
+    { state: 'deferred', reason: 'source_pool_below_high_watermark' },
+    { state: 'running', reason: null, startedAt: null },
+    { state: 'running', reason: null, isPoolMigration: false, startedAt },
+    { state: 'running', reason: 'migration_preflight_tick_budget', startedAt },
+    { state: 'running', reason: 'migration_preflight_busy', policyMode: 'one_shot', startedAt },
+    { state: 'running', reason: 'filesystem_migration_busy', startedAt },
+    { state: 'running', reason: 'resumed_by_operator', startedAt },
+    { state: 'paused', reason: 'paused_by_operator', activationMode: 'preview', startedAt: null },
+    { state: 'deferred', reason: 'filesystem_not_configured', activationMode: 'preview', startedAt: null },
+    { state: 'queued', reason: 'resumed_by_operator', startedAt: null },
+    { state: 'cancelled', reason: 'policy_deleted', startedAt },
+    { state: 'cancelled', reason: 'policy_revision_inactive', startedAt: null },
+    { state: 'deferred', reason: 'admission_window_closed', startedAt },
+    { state: 'deferred', reason: 'source_pool_capacity_unavailable', startedAt: null },
+    { state: 'deferred', reason: 'heat_not_configured', startedAt },
+    { state: 'deferred', reason: validationMessage, startedAt },
+    { state: 'deferred', reason: null, startedAt },
+    { state: 'deferred', reason: unknown, startedAt },
+    { state: 'deferred', reason: 'registered_mount_source_changed', startedAt },
+    { state: 'deferred', reason: 'permit_store_requires_synchronous_commit', startedAt },
+    { state: 'finished', reason: 'source_pool_low_watermark_reached', startedAt },
+    { state: 'running', reason: '   ', startedAt },
+    { state: 'running', reason: '  已恢复运行。  ', startedAt },
+    { state: 'running', reason: 'future_reason_code', startedAt },
+    { state: 'running', reason: '   resumed_by_operator  ', startedAt },
+    { state: 'deferred', reason: 'source_pool_capacity_unavailable', startedAt },
+    { state: 'deferred', reason: 'filesystem_not_configured', startedAt },
+    { state: 'deferred', reason: 'filesystem_not_configured', startedAt: null },
+    { state: 'deferred', reason: 'spec.target.filesystem is not registered: example', startedAt: null },
+    { state: 'cancelled', reason: 'policy_revision_inactive', startedAt },
+    { state: 'cancelled', reason: 'policy_deleted', startedAt: null },
+    { state: 'running', reason: ' migration_preflight_pending ', startedAt },
+    { state: 'running', reason: ' migration_reconciliation_pending ', startedAt },
+    { state: 'running', reason: 'filesystem_hsm_outstanding_limit', isPoolMigration: false, startedAt },
+    { state: 'running', reason: 'migration_preflight_pending', startedAt: null },
+    { state: 'finished', reason: null, startedAt },
+    { state: 'cancelled', reason: 'cancelled_by_operator', isPoolMigration: false, startedAt: null },
+    { state: 'queued', activationMode: 'preview', reason: 'resumed_by_operator', startedAt: null },
+    { state: 'deferred', activationMode: 'preview', reason: 'source_pool_below_high_watermark', startedAt: null },
+    { state: 'deferred', activationMode: 'preview', reason: 'source_pool_capacity_unavailable', startedAt: null },
+    { state: 'deferred', activationMode: 'preview', reason: 'spec.target.filesystem is not registered: example', startedAt: null },
+    { state: 'deferred', reason: 'spec.target.filesystem is not registered: example', startedAt },
+    { state: 'cancelled', activationMode: 'preview', reason: 'policy_revision_inactive', startedAt: null },
+    { state: 'cancelled', activationMode: 'preview', reason: 'policy_deleted', startedAt: null, candidateCount: null },
+    { state: 'deferred', reason: 'lustre.pool_migrate mount /data: not mounted', startedAt },
+    { state: 'deferred', reason: 'spec.target.directoryScope root FID: unavailable', startedAt },
+    { state: 'deferred', reason: 'lustre.pool_migrate stripeCount exceeds target pool membership', startedAt },
+  ];
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: {
+    total: 0, running: 0, queued: 0, paused: 0, ended: 0, exceptionRuns: 0,
+  } }));
+  await page.route(/\/api\/runs(?:\?|$)/, route => route.fulfill({ json: { items: [], total: '0', nextCursor: null } }));
+  await page.route('**/api/runs/*/telemetry', route => route.fulfill({ json: { controls: [], completions: [] } }));
+  await page.route('**/api/policies/42/revisions/3', route => route.fulfill({ status: 404, json: { error: '未模拟' } }));
+  await page.route(/\/api\/runs\/\d+$/, route => {
+    const idExact = route.request().url().split('/').pop()!;
+    return route.fulfill({ json: {
+      ...run, ...records[Number(idExact) - 1], idExact, hasPendingOperations: false,
+      operationResults: { matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {} },
+    } });
+  });
+
+  const notice = page.locator('.rbh-run-overview-notice');
+  const styles = {
+    info: { label: '提示', icon: 'info-circle', accent: 'rgb(39, 117, 219)', text: 'rgb(25, 90, 170)', background: 'rgb(237, 245, 255)' },
+    warning: { label: '执行受阻', icon: 'warning', accent: 'rgb(212, 107, 8)', text: 'rgb(153, 99, 0)', background: 'rgb(255, 247, 230)' },
+    error: { label: '执行故障', icon: 'warning', accent: 'rgb(191, 96, 7)', text: 'rgb(102, 49, 0)', background: 'rgb(255, 245, 225)' },
+  };
+  const expectNotice = async (id: number, main: string, tone: keyof typeof styles = 'info') => {
+    await page.goto('/console/#/runs/' + id);
+    await expect(notice).toHaveText(main);
+    const style = styles[tone];
+    await expect(notice).toHaveAccessibleName(style.label);
+    await expect(notice).toHaveCSS('background-color', style.background);
+    await expect(notice).toHaveCSS('border-inline-start-color', style.accent);
+    await expect(notice).toHaveCSS('border-inline-start-width', '3px');
+    await expect(notice).toHaveCSS('color', style.text);
+    const geometry = await notice.evaluate(element => {
+      const bar = element.getBoundingClientRect();
+      const message = element.querySelector('.rbh-run-notice-message')!.getBoundingClientRect();
+      return [bar.height, message.left - bar.left, bar.right - message.right];
+    });
+    expect(geometry).toEqual([36, 33, 9]);
+    await expect(notice.locator('.rbh-run-notice-icon.anticon-' + style.icon)).toHaveCSS('color', style.accent);
+    await expect(notice.locator('.anticon')).toHaveCount(1);
+    await expect(notice.locator('.rbh-run-reason-indicator, [tabindex]')).toHaveCount(0);
+    await expect(page.locator('.rbh-run-time-description .rbh-run-reason-indicator')).toHaveCount(0);
+  };
+  const processing = '评估已完成，已进入迁移处理阶段。';
+  const queued = '当前先等待评估结束，之后才能执行迁移任务。';
+  const previewQueued = '当前等待评估';
+  const preflight = '评估已完成，仍有文件在等待迁移前检查结果。';
+  const confirming = '不再安排新迁移，正在确认迁移结果。';
+  const pausedBeforeEvaluation = '操作员已暂停执行，评估尚未完成。恢复后将继续评估。';
+  const deferred = '评估已完成，后续迁移已暂缓。';
+  const migrationTitle = page.locator('.rbh-capacity-results-card').getByRole('heading');
+  const reportTitles = page.locator('.rbh-finished-report h2');
+  await expectNotice(1, '评估已完成，操作员已暂停后续迁移处理。');
+  await expect(migrationTitle).toHaveText('迁移进度');
+  await expect(page.locator('.rbh-capacity-results-size')).toHaveAccessibleName('查看已迁移文件明细，0 个，总大小 0 B');
+  await expect(page.locator('.rbh-overview-result-link[data-state="failed"]')).toHaveAccessibleName('查看失败文件明细，0 个');
+  await expect(reportTitles).toHaveCount(0);
+  const detailTabs = page.locator('.rbh-run-detail-drawer').getByRole('tab');
+  await expect(detailTabs).toHaveText(['总览', '迁移记录']);
+  const header = page.locator('.rbh-run-detail-drawer .rbh-drawer-detail-header');
+  const capsule = header.locator('.rbh-execution-state-capsule');
+  await expect(capsule).toHaveText('已暂停');
+  await expect(capsule).toHaveCSS('height', '32px');
+  await expect(capsule).toHaveCSS('padding', '5px 14px');
+  await expect(capsule).toHaveCSS('font-size', '15px');
+  await expect(capsule.locator('.anticon')).toHaveCSS('font-size', '16px');
+  const pausedWidth = await capsule.evaluate(el => el.getBoundingClientRect().width);
+  expect(pausedWidth).toBeLessThan(110);
+  await expect(page.getByRole('button', { name: '刷新执行详情' })).toHaveCount(0);
+  await expect(page.locator('.rbh-run-overview-aside .rbh-execution-state-capsule')).toHaveCount(0);
+  await expectNotice(2, '评估已完成。失败数和失败比例达到暂停阈值，系统已暂停后续迁移处理。', 'error');
+  await expectNotice(3, '评估已完成。Lustre 执行器不可用，后续迁移已暂缓。', 'error');
+  await expect(reportTitles).toHaveText(['运行报告', '异常报告']);
+  await expect(migrationTitle).toHaveCount(0);
+  await expectNotice(4, processing);
+  await expect(migrationTitle).toHaveText('迁移进度');
+  await expect(detailTabs).toHaveText(['总览', '迁移记录']);
+  await expectNotice(5, processing);
+  await expectNotice(6, '「只评估」模式下不会执行文件迁移。');
+  await expect(reportTitles).toHaveCount(0);
+  await expect(detailTabs).toHaveText(['总览', '迁移记录']);
+  await expectNotice(8, pausedBeforeEvaluation);
+  await expectNotice(9, '评估已完成，操作员已暂停执行。');
+  await expectNotice(10, '评估已完成，执行已暂停，文件操作尚未完成。');
+  await expect(detailTabs).toHaveText(['总览', '操作记录']);
+  await expectNotice(11, '目标池空闲空间不足，执行已暂缓。当前评估尚未完成，未进入迁移阶段。', 'error');
+  await expect(detailTabs).toHaveText(['总览', '迁移记录']);
+  await expectNotice(12, queued);
+  await expect(capsule).toHaveCSS('color', 'rgb(6, 120, 148)');
+  await expect(migrationTitle).toHaveText('迁移进度');
+  await expect(detailTabs).toHaveText(['总览', '迁移记录']);
+  await expectNotice(13, confirming);
+  await expect(capsule).toHaveText('正在确认迁移结果');
+  await expect(capsule).toHaveCSS('color', 'rgb(22, 104, 219)');
+  await expect(capsule).toHaveCSS('white-space', 'nowrap');
+  expect(await capsule.evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(pausedWidth);
+  expect(await capsule.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expectNotice(14, preflight);
+  await expect(capsule).toHaveText('正在检查文件');
+  await expectNotice(15, '评估已完成，操作员已取消执行，后续不再安排新迁移。');
+  await expect(detailTabs).toHaveText(['总览', '迁移记录']);
+  await expect(reportTitles).toHaveText(['运行报告', '异常报告']);
+  await expect(migrationTitle).toHaveCount(0);
+  await expectNotice(16, '操作员已取消执行。当前评估尚未完成，未进入迁移阶段。');
+  await expect(page.locator('.rbh-report-metric strong')).toHaveText(['–', '–', '–']);
+  await expectNotice(17, previewQueued);
+  await expectNotice(18, '操作员已取消执行，评估尚未完成。');
+  await expectNotice(19, '源池使用率未达到启动阈值，执行已暂缓。当前评估尚未完成，未进入迁移阶段。', 'warning');
+  await expectNotice(20, '正在处理迁移任务。');
+  await expectNotice(21, '文件操作处理中。');
+  await expectNotice(22, '评估已完成，本次检查时间额度已用完，仍有文件在等待下一批迁移前检查。');
+  await expect(capsule).toHaveText('处理中');
+  await expectNotice(23, '评估已完成，迁移前检查资源繁忙，仍有文件在等待检查结果。');
+  await expect(capsule).toHaveText('处理中');
+  await expectNotice(24, '评估已完成，迁移并发名额已满，正在等待其他迁移完成后处理下一批文件。');
+  await expect(capsule).toHaveText('等待其他迁移完成');
+  await expectNotice(25, processing);
+  await expectNotice(26, pausedBeforeEvaluation);
+  await expectNotice(27, '评估尚未完成。服务未配置此文件系统，执行已暂缓。', 'error');
+  await expectNotice(28, queued);
+  await expectNotice(29, '评估已完成。策略已删除，执行已取消，后续不再安排新迁移。', 'warning');
+  await expectNotice(30, '执行所用的策略版本已失效，执行已取消。当前评估尚未完成，未进入迁移阶段。', 'warning');
+  await expectNotice(31, '评估已完成。当前不在允许执行的时间段内，后续迁移已暂缓。', 'warning');
+  await expectNotice(32, '暂时无法获取源池使用率，执行已暂缓。当前评估尚未完成，未进入迁移阶段。', 'error');
+  await expectNotice(33, '评估已完成。此文件系统未配置读取热度统计，后续迁移已暂缓。', 'error');
+  await expectNotice(34, '评估已完成。无法获取命名空间根目录的文件标识，后续迁移已暂缓。', 'error');
+  await expectNotice(35, deferred);
+  await expectNotice(36, deferred);
+  await expectNotice(37, '评估已完成。文件系统的挂载来源发生变化，后续迁移已暂缓。', 'error');
+  await expectNotice(38, '评估已完成。数据库未开启同步提交，后续迁移已暂缓。', 'error');
+  await expectNotice(40, processing);
+  await expectNotice(41, processing);
+  await expectNotice(42, processing);
+  await expectNotice(43, processing);
+  await expectNotice(44, '评估已完成。暂时无法获取源池使用率，后续迁移已暂缓。', 'error');
+  await expectNotice(45, '评估已完成。服务未配置此文件系统，后续迁移已暂缓。', 'error');
+  await expectNotice(46, '服务未配置此文件系统，执行已暂缓。当前评估尚未完成，未进入迁移阶段。', 'error');
+  await expectNotice(47, '目标文件系统尚未注册，执行已暂缓。当前评估尚未完成，未进入迁移阶段。', 'error');
+  await expectNotice(48, '评估已完成。执行所用的策略版本已失效，执行已取消，后续不再安排新迁移。', 'warning');
+  await expectNotice(49, '策略已删除，执行已取消。当前评估尚未完成，未进入迁移阶段。', 'warning');
+  await expectNotice(50, preflight);
+  await expectNotice(51, confirming);
+  await expectNotice(52, '文件操作处理中，正在等待其他 Lustre 操作完成。');
+  await expectNotice(53, '正在处理迁移任务，仍有文件在等待迁移前检查结果。');
+  await expectNotice(55, '操作员已取消执行，评估尚未完成，未执行文件操作。');
+  await expectNotice(56, previewQueued);
+  await expectNotice(57, '源池使用率未达到启动阈值，执行已暂缓。评估尚未完成。', 'warning');
+  await expectNotice(58, '暂时无法获取源池使用率，执行已暂缓。评估尚未完成。', 'error');
+  await expectNotice(59, '评估尚未完成。目标文件系统尚未注册，执行已暂缓。', 'error');
+  await expectNotice(60, '评估已完成。目标文件系统尚未注册，后续迁移已暂缓。', 'error');
+  await expectNotice(61, '执行所用的策略版本已失效，执行已取消。评估尚未完成。', 'warning');
+  await expectNotice(62, '策略已删除，执行已取消。评估尚未完成。', 'warning');
+  await expect(page.locator('.rbh-run-preview-evaluation')).toHaveText('本轮没有评估结果。');
+  await expectNotice(63, '评估已完成。无法打开 Lustre 挂载目录，后续迁移已暂缓。', 'error');
+  await expectNotice(64, '评估已完成。无法获取目录范围根目录的文件标识，后续迁移已暂缓。', 'error');
+  await expectNotice(65, '评估已完成。配置的条带数超过目标池的 OST 数量，后续迁移已暂缓。', 'error');
+  await page.route('**/api/runs/7/telemetry', route => route.fulfill({ status: 503, json: { error: '读取失败' } }), { times: 1 });
+  for (const id of [7, 39, 54]) {
+    await page.goto('/console/#/runs/' + id);
+    await expect(capsule).toHaveText('已结束');
+    await expect(migrationTitle).toHaveCount(0);
+    await expect(detailTabs).toHaveText(['总览', '迁移记录']);
+    await expect(reportTitles).toHaveText(['运行报告', '异常报告']);
+    await expect(page.locator('.rbh-report-distribution')).toContainText('暂无文件结果');
+    await expect(notice).toHaveCount(0);
+    if (id === 7) {
+      const failure = page.getByRole('alert').filter({ hasText: '读取执行进程和统计失败' });
+      await failure.getByRole('button', { name: '重试' }).click();
+      await expect(failure).toHaveCount(0);
+    }
+    const reason = page.locator('.rbh-run-timeline').getByText(/^结束原因：/);
+    if (id === 54) await expect(reason).toHaveCount(0);
+    else await expect(reason).toContainText(id === 7 ? '已达到本次执行上限' : '源池使用率已降到停止阈值');
+  }
+});
+
+test('running rows keep their first processing time and queued rows omit the time', async ({ page }) => {
+  const startedAt = '2026-11-28T06:16:00Z';
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: {
+    total: 4, running: 2, queued: 2, paused: 0, ended: 0, exceptionRuns: 0,
+  } }));
+  await page.route(/\/api\/runs(?:\?|$)/, route => route.fulfill({ json: {
+    items: [
+      { ...run, idExact: '4', state: 'queued', stateEventAt: startedAt },
+      { ...run, idExact: '3', state: 'queued', stateEventAt: null },
+      { ...run, idExact: '2', state: 'running', startedAt, reason: 'resumed_by_operator', stateEventAt: null },
+      { ...run, idExact: '1', state: 'running', startedAt: null },
+    ], total: '4', nextCursor: null,
+  } }));
+  await page.goto('/console/#/runs');
+  const row = (id: string) => page.getByRole('row').filter({ has: page.getByRole('cell', { name: id, exact: true }) });
+  await expect(row('2').locator('time')).toHaveAttribute('datetime', startedAt);
+  await expect(row('1')).toContainText('处理中');
+  await expect(row('1').locator('time')).toHaveCount(0);
+  for (const id of ['4', '3']) {
+    await expect(row(id)).toContainText('排队中');
+    await expect(row(id).locator('.rbh-run-list-event-time')).toHaveCount(0);
+  }
+});
+
+test('migration summary shows only positive counts in order on hover and keyboard focus', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 900 });
+  const record = (idExact: string, byState: Record<string, number | null>) => ({
+    ...run, idExact, operationResults: {
+      matchedCount: Object.values(byState).reduce<number>((sum, count) => sum + (count ?? 0), 0),
+      pendingCount: (byState.submitting ?? 0) + (byState.submitted ?? 0) + (byState.unknown ?? 0),
+      completedLogicalBytes: '1024', byState,
+    },
+  });
+  const items = [
+    record('4', { completed: 4, deferred: 2, failed: 0, unknown: null }),
+    record('3', { completed: 12, failed: null, submitting: 0 }),
+    { ...record('2', { submitted: 3, submitting: 2, completed: 1 }), state: 'running' },
+    record('1', { deferred: 5, submitted: 2, unknown: 3, completed: 6, failed: 4, submitting: 1 }),
+  ];
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: {
+    total: 4, running: 1, queued: 0, paused: 0, ended: 3, exceptionRuns: 2,
+  } }));
+  await page.route(/\/api\/runs(?:\?|$)/, route => route.fulfill({ json: { items, total: '4', nextCursor: null } }));
+  await page.goto('/console/#/runs');
+  const row = (id: string) => page.locator(`tr[data-row-key="${id}"]`);
+  const more = (id: string) => row(id).getByRole('button', { name: '查看其他迁移指标' });
+  const summary = page.getByRole('table').filter({ hasText: '其他汇总' });
+  await expect(page.getByRole('columnheader', { name: '迁移情况' })).toBeVisible();
+  await expect(row('4').getByText('异常 2', { exact: true })).toBeVisible();
+  await expect(row('1').getByText('异常 12', { exact: true })).toBeVisible();
+  await expect(row('2').getByText(/^异常/)).toHaveCount(0);
+  await expect(row('3').getByText(/^异常/)).toHaveCount(0);
+  await expect(more('4')).toHaveAttribute('data-exception', 'true');
+  await expect(more('3')).toHaveCount(0);
+  await more('4').hover();
+  await expect(summary.getByRole('columnheader')).toHaveText(['其他汇总', '文件数']);
+  await expect(summary.getByRole('cell')).toHaveText(['本轮跳过', '2']);
+  await page.mouse.move(0, 0);
+  await expect(summary).toBeHidden();
+  await expect(more('2')).toHaveAttribute('data-exception', 'false');
+  await more('2').focus();
+  await expect(summary.getByRole('cell')).toHaveText(['处理中', '2', 'Lustre 已接收', '3']);
+  await page.keyboard.press('Escape');
+  await expect(summary).toBeHidden();
+  await more('1').hover();
+  await expect(summary.getByRole('cell')).toHaveText([
+    '处理中', '1', 'Lustre 已接收', '2', '结果待确认', '3', '失败', '4', '本轮跳过', '5',
+  ]);
+});
+
+for (const [mode, label] of [['enforced', '实际迁移'], ['preview', '只评估']]) {
+  test(`overview filesystem uses the recorded policy revision for ${mode}`, async ({ page }) => {
+    const root = `/api/runs/${run.idExact}`;
+    const revision = `/api/policies/${run.policyIdExact}/revisions/${run.revisionExact}`;
+    await page.route(url => url.pathname === root, route => route.fulfill({ json: {
+      ...run, activationMode: mode, startedAt: run.createdAt, state: mode === 'preview' ? 'previewed' : 'finished',
+      operationResults: { matchedCount: 0, byState: {}, completedLogicalBytes: '0', pendingCount: 0 },
+    } }));
+    await page.route(url => url.pathname === `${root}/telemetry`, route => route.fulfill({ json: { controls: [], completions: [] } }));
+    await page.route(url => url.pathname === revision, route => route.fulfill({ json: {
+      idExact: run.policyIdExact, revisionExact: run.revisionExact,
+      definition: { spec: { target: { filesystem: 'historical-fs' }, rules: {
+        entries: [{ action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold' } } }],
+      } } },
+    } }));
+    await page.goto(`/console/#/runs/${run.idExact}`);
+    const aside = page.locator('.rbh-run-overview-aside');
+    await expect(aside.locator('.rbh-run-direction')).toContainText('迁移方向');
+    await expect(aside.locator('.rbh-run-context > div')).toHaveText([
+      '文件系统：historical-fs', `执行模式：${label}`, '策略模式：持续运行',
+    ]);
+    const filesystem = aside.getByRole('link', { name: 'historical-fs', exact: true });
+    await expect(filesystem).toHaveAttribute('href', /#\/resources\/detail\?filesystem=historical-fs$/);
+    await filesystem.click();
+    await expect(page).toHaveURL(/#\/resources\/detail\?filesystem=historical-fs$/);
+    await expect(page.locator('.rbh-resource-detail')).toContainText('historical-fs');
+  });
+}
+
+test('finished migration reports include pending files and export all exceptions regardless of filters', async ({ page }) => {
+  const root = `/api/runs/${run.idExact}`;
+  const results = {
+    matchedCount: 12, pendingCount: 2, completedLogicalBytes: '3807379456',
+    byState: { completed: 6, submitted: 1, deferred: 2, failed: 2, unknown: 1 },
+  };
+  await page.route(url => url.pathname === root, route => route.fulfill({
+    json: { ...run, startedAt: run.createdAt, hasPendingOperations: true, operationResults: results },
+  }));
+  await page.route(url => url.pathname === `${root}/telemetry`, route => route.fulfill({ json: { controls: [], completions: [] } }));
+  await page.route(url => url.pathname === `${root}/operations/summary`, route => route.fulfill({ json: results }));
+  const url = `/console/#/runs/${run.idExact}?operationState=failed&path=one&fid=abc&reason=layout`;
+  await page.goto(url);
+  const report = page.locator('.rbh-finished-report');
+  await expect(report.locator('.rbh-report-metric strong')).toHaveText(['12 个', '3.55 GiB', '5 个']);
+  await expect(report.locator('.rbh-report-summary .rbh-report-legend > span')).toHaveText([
+    '已迁移6 个', 'Lustre 已接收1 个', '本轮跳过2 个', '失败2 个', '结果待确认1 个',
+  ]);
+  const segments = report.locator('.rbh-report-bar span');
+  expect(await segments.evaluateAll(items => items.map(item => getComputedStyle(item).flexGrow))).toEqual(['6', '1', '2', '2', '1']);
+  await expect(report.getByRole('link', { name: '导出异常报告' })).toHaveAttribute('href', `${root}/reports/exceptions`);
+  await expect(report.locator('.rbh-report-exceptions')).not.toContainText('GiB');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await report.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await report.getByRole('button', { name: /结果待确认/ }).press('Enter');
+  await expect(page).toHaveURL(/\?operationState=unknown&tab=operations$/);
+  await page.goto(url + '&tab=report');
+  await expect(page.locator('.rbh-run-detail-drawer').getByRole('tab')).toHaveText(['总览', '迁移记录']);
+  const download = page.getByRole('link', { name: '导出运行报告' });
+  await expect(download).toHaveAttribute('href', /reports\/run\?.*state=failed/);
+  await page.getByRole('button', { name: '返回总览' }).click();
+  await expect(report).toBeVisible();
+  await expect(page.getByRole('tab', { name: '报告', exact: true })).toHaveCount(0);
+});
+
+test('overview exception cards open their operation tags on click only, including zero matches', async ({ page }) => {
+  const root = `/api/runs/${run.idExact}`;
+  const results = { matchedCount: 2, byState: { deferred: 1, failed: 1 }, completedLogicalBytes: '0', pendingCount: 0 };
+  await page.route(url => url.pathname === root, route => route.fulfill({
+    json: { ...run, startedAt: run.createdAt, operationResults: results },
+  }));
+  await page.route(url => url.pathname === `${root}/telemetry`, route => route.fulfill({ json: { controls: [], completions: [] } }));
+  await page.route(url => url.pathname === `${root}/operations/summary`, route => route.fulfill({ json: results }));
+  await page.route(url => url.pathname === `${root}/operations`, route => {
+    const state = new URL(route.request().url()).searchParams.get('state');
+    const items = ['deferred', 'failed'].filter(value => !state || value === state)
+      .map((value, i) => ({ ...file, idExact: String(i + 1), state: value, paths: [`/data/${value}.bin`] }));
+    return route.fulfill({ json: { items, nextCursor: null } });
+  });
+  await page.goto(`/console/#/runs/${run.idExact}`);
+  const overview = page.getByRole('tab', { name: '总览', exact: true });
+  const stats = page.getByRole('group', { name: '文件处理统计' });
+  const rows = page.locator('.rbh-run-operations tr[data-row-key]');
+  const summary = page.locator('.rbh-report-summary');
+  const exceptions = page.locator('.rbh-report-exceptions');
+  await expect(summary).toHaveCSS('height', '122px');
+  await expect(exceptions).toHaveCSS('height', '76px');
+  await expect(exceptions.getByRole('button')).toHaveText(['本轮跳过1 个', '失败1 个', '结果待确认0 个']);
+  for (const state of ['deferred', 'failed', 'unknown']) {
+    const card = page.locator(`.rbh-overview-result-link[data-state="${state}"]`);
+    await card.hover();
+    await expect(card).toHaveCSS('cursor', 'pointer');
+    await expect(overview).toHaveAttribute('aria-selected', 'true');
+    await card.click();
+    const count = state === 'unknown' ? 0 : 1;
+    await expect(stats.locator(`button[data-state="${state}"]`)).toHaveAttribute('aria-pressed', 'true');
+    await expect(stats.locator('[aria-live]')).toHaveText(`总计 ${count} 个`);
+    await expect(rows).toHaveCount(count);
+    if (count) await expect(rows).toContainText(`${state}.bin`);
+    else await expect(page.getByText('没有符合筛选条件的操作')).toBeVisible();
+    await overview.click();
+  }
+});
+
+test('file records retain rows on refresh failure and hide inconsistent ranges until retry', async ({ page }) => {
+  const root = `/api/runs/${run.idExact}`;
+  let finished = false;
+  let fail = true;
+  await page.route(u => u.pathname === root, route => route.fulfill({ json: {
+    ...run, startedAt: run.createdAt, hasPendingOperations: !finished,
+  } }));
+  await page.route(u => u.pathname === `${root}/operations/summary`, route => {
+    const count = finished ? 1 : 2;
+    return route.fulfill({ json: { matchedCount: count, byState: { submitting: count }, completedLogicalBytes: '0' } });
+  });
+  await page.route(u => u.pathname === `${root}/operations`, route => finished && fail
+    ? route.fulfill({ status: 503, json: { error: '稍后再试' } })
+    : route.fulfill({ json: { items: [{ ...file, state: 'submitting' }], nextCursor: null } }));
+  await page.goto(`/console/#/runs/${run.idExact}?tab=operations&operationState=processing`);
+  const operations = page.locator('.rbh-run-operations');
+  const pager = operations.locator('.ant-pagination-total-text');
+  await expect(operations.locator('.rbh-operation-file-name')).toBeVisible();
+  await expect(operations.locator('[aria-live="polite"]').first()).toContainText('总计 2 个');
+  await expect(pager).toHaveText('第 1 页');
+  finished = true;
+  await expect(operations.getByText('刷新文件记录失败')).toBeVisible({ timeout: 12_000 });
+  await expect(operations.locator('.rbh-operation-file-name')).toBeVisible();
+  fail = false;
+  await operations.getByRole('button', { name: '重试' }).click();
+  await expect(pager).toHaveText('第 1-1 条/总共 1 条');
+  await expect(operations.getByText('刷新文件记录失败')).toHaveCount(0);
+});
+
+test('filtered cursor pages discard the old offset when processing files finish', async ({ page }) => {
+  const root = `/api/runs/${run.idExact}`;
+  let settled = false;
+  await page.route(/\/api\/runs(?:\?|$)/, route => route.fulfill({ json: { items: [], total: '0', nextCursor: null } }));
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: { total: 0, running: 0, paused: 0, ended: 0, exceptionRuns: 0 } }));
+  await page.route(u => u.pathname === root, route => route.fulfill({ json: { ...run, startedAt: run.createdAt, hasPendingOperations: true } }));
+  await page.route(u => u.pathname === `${root}/operations/summary`, route => {
+    const count = settled ? 2 : 3;
+    return route.fulfill({ json: { matchedCount: count, byState: { submitting: count }, completedLogicalBytes: '0' } });
+  });
+  await page.route(u => u.pathname === `${root}/operations`, route => {
+    const q = new URL(route.request().url()).searchParams;
+    expect(q.get('processingOnly')).toBe('true');
+    const after = Number(q.get('afterId'));
+    const id = Math.max(settled ? 2 : 1, after + 1);
+    return route.fulfill({ json: { items: [{ ...file, idExact: String(id), state: 'submitting' }],
+      nextCursor: id < 3 ? String(id) : null } });
+  });
+  await page.goto(`/console/#/runs/${run.idExact}?tab=operations&operationState=processing`);
+  const pagination = page.locator('.rbh-run-operations .console-pagination');
+  await pagination.getByRole('button', { name: '下一页' }).click();
+  await expect(pagination).toContainText('第 2-2 条/总共 3 条');
+  await pagination.getByRole('button', { name: '下一页' }).click();
+  await expect(pagination).toContainText('第 3-3 条/总共 3 条');
+  await page.locator('.rbh-operation-file-name').click();
+  await page.waitForResponse(r => r.url().includes(root + '/operations?') && new URL(r.url()).searchParams.has('afterId'));
+  await expect(pagination).toContainText('第 3-3 条/总共 3 条');
+  await expect(page.getByRole('dialog', { name: '文件结果' })).toBeVisible();
+  settled = true;
+  await expect(pagination).toContainText('第 1-1 条/总共 2 条', { timeout: 12_000 });
+  await expect(pagination.getByRole('button', { name: '上一页' })).toBeDisabled();
+});
+
+test('migration file names open the correct result with pointer and keyboard across numbered cursor pages', async ({ page }) => {
+  const url = `/api/runs/${run.idExact}`;
+  const fullName = '包含中文与空格的很长文件名称-用于检查表格截断与展示.nc';
+  const items = [
+    { ...file, idExact: '9007199254740994', paths: [`/research/${fullName}`], sizeExact: '36700160', state: 'completed' },
+    { ...file, idExact: '9007199254740995', paths: ['/research/data.bin'], state: 'completed' },
+    { ...file, idExact: '9007199254740996', paths: null, state: 'failed' },
+  ];
+  await page.route(u => u.pathname === url, route => route.fulfill({
+    json: { ...run, startedAt: run.createdAt, isPoolMigration: true, hasPendingOperations: false },
+  }));
+  await page.route(u => u.pathname === `${url}/telemetry`, route => route.fulfill({ json: { controls: [], completions: [] } }));
+  await page.route(u => u.pathname === `${url}/operations/summary`, route => route.fulfill({
+    json: { matchedCount: 3, completedLogicalBytes: '9007199254740993', byState: { completed: 2, failed: 1 } },
+  }));
+  const requests: (string | null)[] = [];
+  await page.route(u => u.pathname === `${url}/operations`, route => {
+    const query = new URL(route.request().url()).searchParams;
+    const after = query.get('afterId');
+    requests.push(after);
+    const filtered = query.has('state') ? items.filter(row => row.state === query.get('state')) : items;
+    const offset = filtered.findIndex(row => row.idExact === after) + 1;
+    return route.fulfill({ json: {
+      items: filtered.slice(offset, offset + 2), nextCursor: filtered.length > offset + 2 ? filtered[offset + 1].idExact : null,
+    } });
+  });
+  await page.goto(`/console/#/runs/${run.idExact}?tab=operations`);
+  const ops = page.locator('.rbh-run-operations');
+  const pager = ops.locator('.ant-pagination');
+  const result = page.getByRole('dialog', { name: '文件结果' });
+  await expect(pager).toContainText('第 1-2 条/总共 3 条');
+  await ops.locator('button[data-state="completed"]').focus();
+  await expect(page.getByRole('tooltip')).toHaveText('9,007,199,254,740,993 B');
+  await expect(ops.getByRole('columnheader')).toHaveText([
+    '文件', '文件大小', '路径', '处理方式', '处理结果', '原因', 'FID / 文件系统',
+  ]);
+  await expect(ops.getByText('查看文件结果')).toHaveCount(0);
+  await expect(ops.getByRole('columnheader', { name: '文件大小' })).toHaveCSS('width', '96px');
+  const name = ops.getByRole('button', { name: fullName, exact: true });
+  await expect(ops.getByRole('row').filter({ hasText: fullName }).getByRole('cell').nth(1)).toHaveText('35 MiB');
+  await name.hover();
+  await expect(page.getByRole('tooltip').filter({ hasText: fullName })).toBeVisible();
+  await name.click();
+  await expect(result).toContainText(`/research/${fullName}`);
+  await result.press('Escape');
+  await expect(result).toBeHidden();
+  await ops.getByRole('button', { name: 'data.bin' }).press('Enter');
+  await expect(result).toContainText('/research/data.bin');
+  await result.press('Escape');
+  await expect(result).toBeHidden();
+  await pager.getByText('2', { exact: true }).click();
+  await expect(pager).toContainText('第 3-3 条/总共 3 条');
+  await expect(pager.getByRole('button', { name: '下一页' })).toBeDisabled();
+  await ops.getByRole('button', { name: file.fid, exact: true }).press('Space');
+  await expect(result).toContainText(file.fid);
+  await result.press('Escape');
+  await expect(result).toBeHidden();
+  await pager.getByRole('button', { name: '上一页' }).click();
+  await expect(pager).toContainText('第 1-2 条/总共 3 条');
+  await pager.getByRole('button', { name: '下一页' }).click();
+  await expect(pager).toContainText('第 3-3 条/总共 3 条');
+  await ops.getByRole('button', { name: /失败 1/ }).click();
+  await expect(pager).toContainText('第 1-1 条/总共 1 条');
+  await expect(pager.locator('.ant-pagination-item-active')).toHaveText('1');
+  expect(requests).toEqual([null, items[1].idExact, null, items[1].idExact, null]);
+});
+
+test('operation tags toggle the status filter and retain the path filter and other counts', async ({ page }) => {
+  const items = [
+    { ...file, idExact: '101', paths: ['/data/a.bin'], state: 'completed' },
+    { ...file, idExact: '102', paths: ['/data/b.bin'], state: 'submitted' },
+    { ...file, idExact: '103', paths: ['/archive/c.bin'], state: 'submitted' },
+  ];
+  const operationPath = `/api/runs/${run.idExact}/operations`;
+  await page.route((url) => url.pathname === `/api/runs/${run.idExact}`, route => route.fulfill({
+    json: { ...run, startedAt: run.createdAt, isPoolMigration: true, hasPendingOperations: false },
+  }));
+  await page.route((url) => url.pathname === `/api/runs/${run.idExact}/telemetry`, route => route.fulfill({
+    json: { controls: [], completions: [] },
+  }));
+  const filterItems = (url: URL) => items.filter(row =>
+    row.paths[0].includes(url.searchParams.get('path') ?? '')
+    && (!url.searchParams.has('state') || row.state === url.searchParams.get('state')));
+  const summaryFilters: URLSearchParams[] = [];
+  await page.route((url) => url.pathname === `${operationPath}/summary`, route => {
+    const url = new URL(route.request().url());
+    summaryFilters.push(url.searchParams);
+    const rows = filterItems(url);
+    return route.fulfill({ json: {
+      matchedCount: rows.length, completedLogicalBytes: '1024',
+      byState: { completed: rows.filter(row => row.state === 'completed').length, submitted: rows.filter(row => row.state === 'submitted').length },
+    } });
+  });
+  await page.route((url) => url.pathname === operationPath, route => route.fulfill({
+    json: { items: filterItems(new URL(route.request().url())), nextCursor: null },
+  }));
+  await page.goto(`/console/#/runs/${run.idExact}?tab=operations`);
+
+  const detail = page.locator('.rbh-run-detail-drawer');
+  const stats = detail.getByRole('group', { name: '文件处理统计' });
+  const accepted = stats.getByRole('button', { name: /Lustre 已接收/ });
+  const total = stats.locator('[aria-live]');
+  await expect(total).toHaveText('总计 3 个');
+  await expect(detail.getByText('第 1-3 条/总共 3 条')).toBeVisible();
+  await detail.getByRole('textbox', { name: '路径包含' }).fill('/data/');
+  await detail.getByRole('button', { name: '查询', exact: true }).click();
+  await expect(total).toHaveText('总计 2 个');
+  await expect(detail.getByText('a.bin', { exact: true })).toBeVisible();
+  await accepted.click();
+  await expect(accepted).toHaveAttribute('aria-pressed', 'true');
+  await expect(accepted.locator('.rbh-operation-filter-icon')).toBeVisible();
+  await expect(total).toHaveText('总计 1 个');
+  await expect(detail.getByText('第 1-1 条/总共 1 条')).toBeVisible();
+  await expect(detail.getByText('a.bin', { exact: true })).toHaveCount(0);
+  await expect(detail.getByText('b.bin', { exact: true })).toBeVisible();
+  await expect(stats.getByRole('button', { name: /已迁移 1 个/ })).toBeVisible();
+  await accepted.press('Enter');
+  await expect(accepted).toHaveAttribute('aria-pressed', 'false');
+  await expect(total).toHaveText('总计 2 个');
+  await expect(detail.getByText('a.bin', { exact: true })).toBeVisible();
+  await expect(detail.getByRole('textbox', { name: '路径包含' })).toHaveValue('/data/');
+  await expect(stats.locator('.rbh-operation-state')).toHaveText(['已迁移', '处理中', 'Lustre 已接收', '本轮跳过', '失败', '结果待确认']);
+  await expect(stats.locator('strong')).toHaveText(['1 个 / 1 KiB', '0', '1', '0', '0', '0']);
+  await stats.getByRole('button', { name: /本轮跳过/ }).click();
+  await expect(total).toHaveText('总计 0 个');
+  await expect(detail.getByText('没有符合筛选条件的操作')).toBeVisible();
+  await expect(detail.getByText('第 0-0 条/总共 0 条')).toBeVisible();
+  await expect(stats.locator('strong')).toHaveText(['1 个 / 1 KiB', '0', '1', '0', '0', '0']);
+  await expect(stats.locator('[aria-pressed="true"] .rbh-operation-filter-icon')).toHaveCount(1);
+  expect(summaryFilters.every(query => !query.has('state'))).toBeTruthy();
+});
+
+test('operation tags keep FID and reason and switch away from the combined processing filter', async ({ page }) => {
+  const root = `/api/runs/${run.idExact}`;
+  await page.route(url => url.pathname === root, route => route.fulfill({ json: { ...run, startedAt: run.createdAt } }));
+  const params = new URLSearchParams({ tab: 'operations', operationState: 'processing', fid: file.fid, reason: 'pending', path: '/data' });
+  const requests: URLSearchParams[] = [];
+  await page.route(url => url.pathname === `${root}/operations/summary`, route => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get('fid')).toBe(file.fid);
+    expect(query.get('reason')).toBe('pending');
+    expect(query.has('processingOnly') || query.has('state')).toBeFalsy();
+    return route.fulfill({ json: { matchedCount: 4, completedLogicalBytes: '0', byState: { submitted: 1, submitting: 2, unknown: 1 } } });
+  });
+  await page.route(url => url.pathname === `${root}/operations`, route => {
+    requests.push(new URL(route.request().url()).searchParams);
+    return route.fulfill({ json: { items: [], nextCursor: null } });
+  });
+  await page.goto(`/console/#/runs/${run.idExact}?${params}`);
+  const stats = page.getByRole('group', { name: '文件处理统计' });
+  const total = stats.locator('[aria-live]');
+  await expect(total).toHaveText('总计 3 个');
+  const group = stats.getByRole('group', { name: '处理中明细' });
+  const combined = group.getByRole('button', { name: '处理中合计 3', exact: true, pressed: true });
+  const search = page.locator('.rbh-operation-filters');
+  await expect(search.getByText('处理中（含 Lustre 已接收）')).toHaveCount(0);
+  await expect(search).toContainText(`FID：${file.fid}`);
+  await expect(search).toContainText('原因包含：pending');
+  await expect(combined.locator('.rbh-operation-filter-icon')).toBeVisible();
+  await expect(group).toHaveAttribute('data-filtered', 'true');
+  await expect(group).not.toHaveCSS('box-shadow', 'none');
+  await expect(group.locator('.rbh-operation-stat-tag').first()).toHaveCSS('box-shadow', 'none');
+  await expect(stats.locator('.rbh-operation-filter-icon')).toHaveCount(1);
+  await expect.poll(() => requests.at(-1)?.get('processingOnly')).toBe('true');
+  await combined.press('Enter');
+  await expect(total).toHaveText('总计 4 个');
+  await expect(group.getByRole('button')).toHaveCount(2);
+  await expect(stats.locator('.rbh-operation-filter-icon')).toHaveCount(0);
+  await expect(search.getByRole('textbox', { name: '路径包含' })).toHaveValue('/data');
+  await expect.poll(() => requests.at(-1)?.has('processingOnly')).toBeFalsy();
+  await page.goBack();
+  await expect(combined).toBeVisible();
+  const tag = group.getByRole('button', { name: /处理中 2/ });
+  await tag.click();
+  await expect(total).toHaveText('总计 2 个');
+  await expect(combined).toHaveCount(0);
+  await expect(group).toHaveAttribute('data-filtered', 'false');
+  await expect(tag.locator('.rbh-operation-filter-icon')).toBeVisible();
+  await expect.poll(() => requests.at(-1)?.get('state')).toBe('submitting');
+  expect(requests.at(-1)?.has('processingOnly')).toBeFalsy();
+  await tag.click();
+  await expect(total).toHaveText('总计 4 个');
+  await expect.poll(() => requests.at(-1)?.has('state')).toBeFalsy();
+  const accepted = group.getByRole('button', { name: /Lustre 已接收 1/ });
+  await accepted.click();
+  await expect(total).toHaveText('总计 1 个');
+  await expect(group).toHaveCSS('box-shadow', 'none');
+  await expect(accepted).not.toHaveCSS('box-shadow', 'none');
+  await expect(accepted.locator('.rbh-operation-filter-icon')).toBeVisible();
+  await expect.poll(() => requests.at(-1)?.get('state')).toBe('submitted');
+  await accepted.click();
+  await expect(total).toHaveText('总计 4 个');
+  await stats.getByRole('button', { name: /失败 0/ }).click();
+  await expect(total).toHaveText('总计 0 个');
+  const filteredReport = search.getByRole('link', { name: '导出异常报告' });
+  await expect(filteredReport).toHaveAttribute('href', root + '/reports/exceptions?' +
+    new URLSearchParams({ state: 'failed', reason: 'pending', fid: file.fid, path: '/data' }));
+  await expect(accepted).toHaveCSS('box-shadow', 'none');
+  await expect(stats.getByRole('button', { name: /失败 0/ })).not.toHaveCSS('box-shadow', 'none');
+  await expect(group.getByText('处理中合计 3', { exact: true })).toBeVisible();
+  await expect(group.locator('strong')).toHaveText(['2', '1']);
+  expect(requests.every(q => q.get('fid') === file.fid && q.get('reason') === 'pending' && q.get('path') === '/data')).toBeTruthy();
+
+  // 旧异常页签的筛选独立于普通文件状态，不能误查成功记录。
+  params.set('tab', 'exceptions');
+  params.set('operationState', 'completed');
+  await page.goto(`/console/#/runs/${run.idExact}?${params}`);
+  await expect.poll(() => requests.at(-1)?.get('exceptionsOnly')).toBe('true');
+  expect(requests.at(-1)?.has('state')).toBeFalsy();
+  await expect(total).toHaveText('总计 1 个');
+  await page.getByRole('button', { name: '清除异常文件筛选' }).click();
+  await expect(total).toHaveText('总计 4 个');
+  params.set('exceptionState', 'unknown');
+  await page.goto(`/console/#/runs/${run.idExact}?${params}`);
+  await expect.poll(() => requests.at(-1)?.get('state')).toBe('unknown');
+  await expect(total).toHaveText('总计 1 个');
+});
 
 test('run statistics and unified search filter across cursor pages with removable toolbar tags', async ({ page }) => {
   await page.route('**/api/runs/summary', route => route.fulfill({ json: {
@@ -875,7 +1666,8 @@ test('run statistics and unified search filter across cursor pages with removabl
 });
 
 
-test('policy-scoped run search preserves the fixed ID and uses one request for an empty page', async ({ page }) => {
+test('policy run search keeps its scope until the removable policy tag is cleared', async ({ page }) => {
+  await page.route('**/api/policies/42', route => route.fulfill({ json: { definition: { metadata: { name: '执行时的策略' } } } }));
   await page.route('**/api/runs/summary', route => route.fulfill({ json: { total: 0 } }));
   const queries: URLSearchParams[] = [];
   await page.route(/\/api\/runs(?:\?|$)/, route => {
@@ -884,7 +1676,7 @@ test('policy-scoped run search preserves the fixed ID and uses one request for a
     return route.fulfill({ json: { items: params.get('policyName') === 'v7' ? [{ ...run, idExact: '7', revisionExact: '7' }] : [], nextCursor: null } });
   });
   await page.goto('/console/#/runs?policyId=42');
-  await expect(page.getByText('暂无执行记录', { exact: true })).toBeVisible();
+  await expect(page.getByText('没有符合筛选条件的运行', { exact: true })).toBeVisible();
   await page.getByLabel('策略名称或修订版本').fill('v7');
   await page.getByRole('button', { name: '查询', exact: true }).click();
   await expect(page.getByRole('cell', { name: '7', exact: true })).toBeVisible();
@@ -897,8 +1689,12 @@ test('policy-scoped run search preserves the fixed ID and uses one request for a
   await expect(page.getByText('没有符合筛选条件的运行', { exact: true })).toBeVisible();
   expect(queries.length - before).toBe(1);
   expect(queries.at(-1)?.get('policyId')).toBe('42');
+  await page.getByRole('button', { name: '清除执行时的策略筛选', exact: true }).click();
+  await expect(page).not.toHaveURL(/policyId=/);
+  await expect(page).toHaveURL(/policyName=missing/);
+  await expect.poll(() => queries.at(-1)?.has('policyId')).toBe(false);
   await page.getByRole('button', { name: '重置筛选', exact: true }).click();
-  await expect(page).toHaveURL(/#\/runs\?policyId=42$/);
+  await expect(page).toHaveURL(/#\/runs$/);
 });
 
 for (const scenario of [
@@ -1003,11 +1799,11 @@ for (const numbered of [true]) {
     });
     await page.goto('/console/#/runs?runState=finished');
     const open = async () => {
-      await page.getByRole('columnheader', { name: '触发 / 模式' }).locator('.ant-table-filter-trigger').click();
+      await page.getByRole('columnheader', { name: '执行模式' }).locator('.ant-table-filter-trigger').click();
       return page.locator('.ant-table-filter-dropdown:visible');
     };
     let dropdown = await open();
-    await dropdown.getByText('实际迁移或执行', { exact: true }).click();
+    await dropdown.getByText('实际执行（含迁移）', { exact: true }).click();
     await dropdown.getByRole('button', { name: '确定', exact: true }).click();
     await expect(page.getByRole('cell', { name: '1', exact: true })).toBeVisible();
     await expect(page.getByRole('cell', { name: '2', exact: true })).toHaveCount(0);
@@ -1034,6 +1830,64 @@ for (const numbered of [true]) {
     await expect(page.getByRole('cell', { name: '2', exact: true })).toBeVisible();
   });
 }
+
+test('trigger and execution mode filters compose and reset independently', async ({ page }) => {
+  const records = [
+    { ...run, idExact: '11', activationMode: 'enforced', triggerSource: 'manual' },
+    { ...run, idExact: '12', activationMode: 'enforced', triggerSource: 'scheduled' },
+    { ...run, idExact: '13', activationMode: 'preview', triggerSource: 'scheduled' },
+    { ...run, idExact: '14', activationMode: 'preview', triggerSource: 'manual' },
+  ];
+  const reads: URLSearchParams[] = [];
+  await page.route('**/api/runs/summary', route => route.fulfill({ json: {
+    total: 4, running: 0, paused: 0, ended: 4, exceptionRuns: 0,
+  } }));
+  await page.route(/\/api\/runs(?:\?|$)/, route => {
+    const params = new URL(route.request().url()).searchParams;
+    reads.push(params);
+    expect(params.get('state')).toBe('finished');
+    expect(params.get('policyName')).toBe('执行时');
+    const rows = records.filter(row => (!params.has('triggerSource') || row.triggerSource === params.get('triggerSource'))
+      && (!params.has('activationMode') || row.activationMode === params.get('activationMode')));
+    return route.fulfill({ json: { items: rows, total: String(rows.length), nextCursor: null } });
+  });
+  await page.goto('/console/#/runs?runState=finished&policyName=执行时');
+  const open = async (name: string) => {
+    await page.getByRole('columnheader', { name }).first().locator('.ant-table-filter-trigger').click();
+    const popup = page.locator('.ant-table-filter-dropdown:visible');
+    await expect(popup.getByRole('checkbox')).toHaveCount(0);
+    await expect(popup.getByRole('radio')).toHaveCount(2);
+    return popup;
+  };
+  const select = async (name: string, value: string) => {
+    const popup = await open(name);
+    await popup.getByText(value, { exact: true }).click();
+    await popup.getByRole('button', { name: '确定', exact: true }).click();
+  };
+  const reset = async (name: string) => {
+    const popup = await open(name);
+    await popup.getByRole('button', { name: '重置', exact: true }).click();
+    await popup.getByRole('button', { name: '确定', exact: true }).click();
+  };
+  await select('执行模式', '实际执行（含迁移）');
+  await select('触发方式', '自动触发');
+  await expect(page.locator('.rbh-runs-table tbody tr[data-row-key]')).toHaveCount(1);
+  await expect(page.getByRole('cell', { name: '12', exact: true })).toBeVisible();
+  expect(reads.at(-1)?.get('activationMode')).toBe('enforced');
+  expect(reads.at(-1)?.get('triggerSource')).toBe('scheduled');
+  await page.reload();
+  await expect(page.getByRole('cell', { name: '12', exact: true })).toBeVisible();
+  await reset('触发方式');
+  await expect(page).not.toHaveURL(/triggerSource=/);
+  await expect(page).toHaveURL(/activationMode=enforced/);
+  await expect(page.locator('.rbh-runs-table tbody tr[data-row-key]')).toHaveCount(2);
+  await select('触发方式', '手动触发');
+  await reset('执行模式');
+  await expect(page).not.toHaveURL(/activationMode=/);
+  await expect(page).toHaveURL(/triggerSource=manual/);
+  await expect(page.getByRole('cell', { name: '11', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: '14', exact: true })).toBeVisible();
+});
 
 test('numbered history rejects unknown multi-page totals without scanning history', async ({ page }) => {
   let reads = 0;

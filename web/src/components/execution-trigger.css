@@ -1,0 +1,4 @@
+.rbh-execution-trigger { display: inline-flex; align-items: center; gap: 7px; color: #3c4959; font-size: 14px; font-weight: 400; line-height: 22px; white-space: nowrap; }
+.rbh-execution-trigger-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 19px; width: 19px; height: 19px; border-radius: 5px; background: #f0f3f7; color: #67778c; }
+.rbh-execution-trigger[data-trigger='scheduled'] { color: #284c76; }
+.rbh-execution-trigger[data-trigger='scheduled'] .rbh-execution-trigger-icon { background: #eaf2ff; color: #326cb5; }

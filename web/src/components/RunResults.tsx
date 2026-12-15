@@ -1,7 +1,8 @@
 import { EMPTY_TEXT } from '@/components/utils/symbols';
-import { Alert, Button, Card, Descriptions, Flex, Spin, Table, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, Flex, Spin, Table, Tooltip, Typography } from 'antd';
 import { useCallback, type ReactNode } from 'react';
-import { ExecutionStatus, FileBytes, operationStateLabel, operationStateOptions } from '@/components/ExecutionStatus';
+import { ExecutionStatus, exceptionStates, FileBytes, logicalBytes, operationStateLabel, operationStateOptions } from '@/components/ExecutionStatus';
+import { formatCapacityBytes } from '@/components/CapacityBar';
 import { DirectoryScopeResults } from '@/components/PolicyPreviewResult';
 import {
   runReportUrl, summarizeOperations, type OperationFilters, type OperationResults, type RunDetail,
@@ -73,11 +74,87 @@ export function OperationStateCounts({ counts, isPoolMigration }: {
   );
 }
 
-export function OperationTotals({ results, isPoolMigration }: { results: OperationResults; isPoolMigration?: boolean }) {
+export function useOperationSummary({
+  id, filters, refreshKey, metricsAvailable, activeState,
+}: {
+  id: string;
+  filters: Pick<OperationFilters, 'fid' | 'path' | 'reason'>;
+  refreshKey: number;
+  metricsAvailable: boolean;
+  activeState?: string;
+}) {
+  const load = useCallback((signal: AbortSignal) => metricsAvailable
+    ? summarizeOperations(id, filters, signal)
+    : Promise.resolve(undefined), [id, filters, metricsAvailable]);
+  const { state, refresh, refreshing } = useInventory(load, load, { refreshKey, keepPrevious: true });
+  const results = state.status === 'ready' ? state.data : undefined;
+  const counts = results?.byState;
+  const matched = results && (activeState === 'processing' ? pendingFileCounts(counts).processing
+    : activeState === 'exceptions' ? exceptionStates.reduce((sum, key) => sum + (counts?.[key] ?? 0), 0)
+    : activeState ? counts?.[activeState] ?? 0 : results.matchedCount);
+  return { state, refresh, matched, pending: refreshing || state.status !== 'ready' || Boolean(state.refreshError) };
+}
+
+export function OperationSummaryTags({
+  summary: { state, refresh, matched }, isPoolMigration, activeState, onStateChange,
+}: {
+  summary: ReturnType<typeof useOperationSummary>;
+  isPoolMigration?: boolean;
+  activeState?: string;
+  onStateChange: (state?: string) => void;
+}) {
+  if (state.status === 'loading') return <Flex className="rbh-operation-tag-summary" gap={8} role="status"><Spin size="small" />正在汇总操作</Flex>;
+  if (state.status === 'error') return <Alert className="rbh-operation-tag-summary" type="error" showIcon
+    message="读取操作汇总失败" description={state.message} action={<Button onClick={refresh}>重试</Button>} />;
+
+  const results = state.data;
+  const counts = results?.byState;
+  const processingLabel = `处理中合计 ${results ? pendingFileCounts(counts).processing.toLocaleString('zh-CN') : '–'}`;
+  function statusTag(key: string) {
+    const selected = key === activeState;
+    const label = operationStateLabel(key, isPoolMigration);
+    const count = results ? (counts?.[key] ?? 0).toLocaleString('zh-CN') : '–';
+    const tag = <button type="button" className="rbh-operation-stat-tag" data-state={key}
+      aria-pressed={selected} disabled={!results && !selected} onClick={() => onStateChange(selected ? undefined : key)}>
+      {selected && <span className="rbh-operation-filter-icon" aria-hidden />}
+      <span className="rbh-operation-state" data-state={key}>{label}</span>
+      <strong>{count}{key === 'completed' && (results ? <> 个 / {formatCapacityBytes(Number(results.completedLogicalBytes))}</> : ' / –')}</strong>
+    </button>;
+    return key === 'completed' && results
+      ? <Tooltip title={logicalBytes(results.completedLogicalBytes)} trigger={['hover', 'focus']}>{tag}</Tooltip>
+      : tag;
+  }
+  return <div className="rbh-operation-tag-summary" role="group" aria-label="文件处理统计">
+    <div className="rbh-operation-tags">
+      {statusTag('completed')}
+      <div className="rbh-operation-processing" role="group" aria-label="处理中明细" data-filtered={activeState === 'processing'}>
+        <span className="rbh-operation-processing-total">
+          {activeState === 'processing' ? (
+            <button type="button" className="rbh-operation-processing-clear" data-state="processing"
+              aria-pressed="true" onClick={() => onStateChange(undefined)}>
+              <span className="rbh-operation-filter-icon" aria-hidden />
+              {processingLabel}
+            </button>
+          ) : processingLabel}
+        </span>
+        {statusTag('submitting')}
+        {statusTag('submitted')}
+      </div>
+      {statusTag('deferred')}
+      {statusTag('failed')}
+      {statusTag('unknown')}
+    </div>
+    <span className="rbh-operation-tag-total" aria-live="polite">总计 {matched == null ? '–' : `${matched.toLocaleString('zh-CN')} 个`}</span>
+    {state.refreshError && <Alert className="rbh-operation-tag-warning" type="warning" showIcon
+      message="刷新操作汇总失败" description={state.refreshError} action={<Button onClick={refresh}>重试</Button>} />}
+  </div>;
+}
+
+export function OperationTotals({ results, isPoolMigration, metricsAvailable = true }: { results: OperationResults; isPoolMigration?: boolean; metricsAvailable?: boolean }) {
   return (
     <Descriptions column={{ xs: 1, md: 3 }} size="small" items={[
-      { key: 'total', label: '文件结果数', children: results.matchedCount.toLocaleString('zh-CN') },
-      { key: 'completed', label: isPoolMigration ? '已迁移文件总大小' : '已完成文件总大小', children: <FileBytes value={results.completedLogicalBytes} /> },
+      { key: 'total', label: '文件结果数', children: metricsAvailable ? results.matchedCount.toLocaleString('zh-CN') : '-' },
+      { key: 'completed', label: isPoolMigration ? '已迁移文件总大小' : '已完成文件总大小', children: metricsAvailable ? <FileBytes value={results.completedLogicalBytes} /> : '-' },
     ]} />
   );
 }

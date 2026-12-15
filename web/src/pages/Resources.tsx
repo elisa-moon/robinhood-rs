@@ -55,7 +55,7 @@ function resourceColumns(
       render: (_, { resource, registration, source }) => {
         const name = registration?.name || source?.match(/:\/([^/]+)/)?.[1] || resource?.id || EMPTY_TEXT;
         return resource ? (
-          <Link to={filesystemDetailsPath(resource.id, filter)} className="lustre-table-link lustre-long-value">{name}</Link>
+          <Tooltip title="查看详情" trigger={['hover', 'focus']}><Link to={filesystemDetailsPath(resource.id, filter)} className="lustre-table-link lustre-long-value">{name}</Link></Tooltip>
         ) : (
           <>
             <span className="lustre-long-value">{name}</span>

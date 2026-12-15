@@ -116,7 +116,7 @@ test('run detail content fits the drawer at wide and narrow viewports', async ({
   for (const viewport of viewports) {
     await page.setViewportSize(viewport);
     await page.goto('/console/#/runs/77');
-    await expect(drawerTitle(page, '运行 #77')).toBeVisible();
+    await expect(drawerTitle(page, `${run.policyName} 修订 ${run.revisionExact}`)).toBeVisible();
     await expectContentFits(page);
   }
 });

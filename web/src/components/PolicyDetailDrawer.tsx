@@ -1,3 +1,4 @@
+import RevisionIcon from '@/components/RevisionIcon';
 import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { ClockCircleOutlined, PartitionOutlined } from '@ant-design/icons';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
@@ -57,8 +58,8 @@ function RunOverview({ row, historical, refreshKey }: { row: PolicyRevision; his
       <div className="rbh-policy-run-summary-header">
       <h2 id="policy-run-information">运行汇总</h2>
       <dl className="rbh-policy-run-information">
-        <div><dt>最近一次运行{run && <ExecutionStatus plain state={run.state} reason={run.reason} hasPendingOperations={run.hasPendingOperations} />}</dt><dd>{run ?
-          <Tooltip title={`执行记录#${run.id}`}><Link to={runDetailsPath(run.id)}>查看记录</Link></Tooltip>
+        <div><dt>最近一次运行{run && <ExecutionStatus state={run.state} reason={run.reason} hasPendingOperations={run.hasPendingOperations} isPoolMigration={policyPoolPair(row.definition) !== null} />}</dt><dd>{run ?
+          <Link to={runDetailsPath(run.id)}>查看记录</Link>
         : '暂无运行记录'}</dd></div>
         <div><dt><ClockCircleOutlined aria-hidden /> 下次调度：</dt><dd>{executionTime(row.nextRun)}</dd></div>
       </dl>
@@ -168,6 +169,7 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
   const [revisionSearch, setRevisionSearch] = useState('');
   const [revisionOpen, setRevisionOpen] = useState(false);
   const latestRevision = latestPolicy?.revisionExact ?? row?.revisionExact ?? '1';
+  const singleRevision = (!historical ? row?.revisionExact : latestPolicy?.revisionExact) === '1';
   const revisionOptions = useMemo(() => historyRevisionOptions(latestRevision, row?.revisionExact ?? '1', revisionSearch),
     [latestRevision, row?.revisionExact, revisionSearch]);
   // 修订链接保留列表来源参数（如 ?filesystem=），只剔除抽屉自己的 tab。
@@ -186,13 +188,8 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
     ? <Alert showIcon type="info" message="此策略超出向导的可编辑范围，仅支持查看。" /> : null;
   const revisionSelector = row && (
     <span className="rbh-policy-revision-selector">
-      <span>策略 #{row.idExact} · </span>
       <span className="rbh-policy-revision-control">
-        <svg className="rbh-policy-version-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-          <path d="M3.1 7.1 11.2 2.8a1.7 1.7 0 0 1 1.6 0l8.1 4.3a1 1 0 0 1 0 1.8l-8.1 4.3a1.7 1.7 0 0 1-1.6 0L3.1 8.9a1 1 0 0 1 0-1.8Z" />
-          <path d="m4.3 11.2-1.2.7a1 1 0 0 0 0 1.8l8.1 4.3a1.7 1.7 0 0 0 1.6 0l8.1-4.3a1 1 0 0 0 0-1.8l-1.2-.7" />
-          <path d="m4.3 16-1.2.7a1 1 0 0 0 0 1.8l8.1 4.3a1.7 1.7 0 0 0 1.6 0l8.1-4.3a1 1 0 0 0 0-1.8l-1.2-.7" />
-        </svg><Select
+        <RevisionIcon /><Select
         size="small"
         variant="borderless"
         className="rbh-policy-revision-select"
@@ -210,16 +207,24 @@ export default function PolicyDetailDrawer({ id, revision, filesystemNames, poli
         onChange={(nextRevision: string) => {
           setRevisionSearch('');
           setRevisionOpen(false);
-          navigate(`${policyDetailsPath(row.idExact, nextRevision)}${listQuery}`);
+          const next = new URLSearchParams(params);
+          next.delete('tab');
+          if (next.has('policy')) next.set('policyRevision', nextRevision);
+          navigate(`${policyDetailsPath(row.idExact, nextRevision)}${next.size ? `?${next}` : ''}`);
         }}
         options={revisionOptions}
       />
-        <button type="button" className="rbh-policy-revision-toggle" aria-label="切换修订"
+        {!singleRevision && <button type="button" className="rbh-policy-revision-toggle" aria-label="切换修订"
           aria-haspopup="listbox" aria-expanded={revisionOpen}
           onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }}
           onClick={(event) => { event.stopPropagation(); setRevisionOpen((open) => !open); }}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"
+            style={{ marginRight: 6, flexShrink: 0 }}>
+            <path d="m8 3-5 4h14a4 4 0 0 1 4 4v2M16 21l5-4H7a4 4 0 0 1-4-4v-2" />
+          </svg>
           切换其他修订
-        </button>
+        </button>}
       </span>
       {historical && latestPolicy && <Link style={{ marginLeft: 8 }} to={`${policyDetailsPath(row.idExact)}${listQuery}`}>查看当前修订</Link>}
     </span>

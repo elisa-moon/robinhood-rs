@@ -55,6 +55,143 @@ async fn insert_run(entries: &EntryStore, policy: u64, revision: u64, state: &st
 
 #[tokio::test]
 #[ignore = "requires isolated MariaDB"]
+async fn run_trigger_and_mode_filters_compose_before_pagination_with_current_state_event_times() {
+    let (entries, server, policy, _) = history_fixture("trigger-mode-events").await;
+    sqlx::query(
+        "UPDATE policy_revisions SET definition = JSON_SET(definition, '$.spec.execution.activation',
+            JSON_OBJECT('mode', 'enforced')) WHERE policy_id = ? AND revision = 2",
+    )
+    .bind(policy)
+    .execute(entries.pool())
+    .await
+    .unwrap();
+    let mut manual_enforced = Vec::new();
+    for (state, revision, trigger) in [
+        ("queued", 2, "manual"),
+        ("running", 2, "scheduled"),
+        ("paused", 2, "scheduled"),
+        ("previewed", 1, "scheduled"),
+        ("finished", 2, "scheduled"),
+        ("deferred", 2, "scheduled"),
+        ("cancelled", 2, "manual"),
+        ("queued", 1, "manual"),
+    ] {
+        let id = insert_run(&entries, policy, revision, state, trigger).await;
+        sqlx::query(
+            "UPDATE policy_runs SET created_at = '2000-01-01 00:00:00',
+             started_at = CASE WHEN state IN ('queued','deferred') THEN NULL ELSE '2000-01-01 00:01:00' END,
+             updated_at = '2000-01-01 00:02:00' WHERE id = ?",
+        )
+        .bind(id)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+        let response = server.get(&format!("/api/runs/{id}")).await;
+        response.assert_status_ok();
+        let row = response.json::<Value>();
+        let expected = match state {
+            "queued" => json!("2000-01-01T00:00:00Z"),
+            "previewed" => json!("2000-01-01T00:01:00Z"),
+            "running" => Value::Null,
+            _ => json!("2000-01-01T00:02:00Z"),
+        };
+        assert_eq!(row["stateEventAt"], expected, "state {state}");
+        if trigger == "manual" && revision == 2 {
+            manual_enforced.push(id);
+        }
+    }
+    let query = format!("/api/runs?policyId={policy}&triggerSource=manual&activationMode=enforced&limit=1");
+    let response = server.get(&format!("{query}&page=1")).await;
+    response.assert_status_ok();
+    let first = response.json::<Value>();
+    assert_eq!(first["total"], "2");
+    assert_eq!(first["items"][0]["id"], manual_enforced[1]);
+    let response = server.get(&format!("{query}&page=2")).await;
+    response.assert_status_ok();
+    assert_eq!(response.json::<Value>()["items"][0]["id"], manual_enforced[0]);
+    let response = server.get(&format!("{query}&state=cancelled&page=1")).await;
+    response.assert_status_ok();
+    assert_eq!(response.json::<Value>()["total"], "1");
+    let response = server
+        .get(&format!(
+            "/api/runs?policyId={policy}&triggerSource=scheduled&activationMode=preview&page=1"
+        ))
+        .await;
+    response.assert_status_ok();
+    assert_eq!(response.json::<Value>()["total"], "1");
+    server
+        .get("/api/runs?triggerSource=timer")
+        .await
+        .assert_status_bad_request();
+}
+
+#[tokio::test]
+#[ignore = "requires isolated MariaDB"]
+async fn processing_filter_covers_both_pending_states_before_pagination_and_reporting() {
+    let (entries, server, policy, filesystem) = history_fixture("processing-filter").await;
+    let run = insert_run(&entries, policy, 1, "running", "manual").await;
+    for (index, state) in [
+        "submitting",
+        "completed",
+        "submitted",
+        "failed",
+        "submitting",
+        "submitted",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sqlx::query(
+            "INSERT INTO policy_operations (run_id, filesystem, fid, action, state, size)
+             VALUES (?, ?, ?, 'lustre.pool_migrate', ?, 1024)",
+        )
+        .bind(run)
+        .bind(&filesystem)
+        .bind(fid_codec::encode(&LuFid::new(0x200000401, index as u32 + 1, 0)).to_vec())
+        .bind(state)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    }
+    let path = format!("/api/runs/{run}/operations");
+    let first = server.get(&format!("{path}?processingOnly=true&limit=2")).await;
+    first.assert_status_ok();
+    let first = first.json::<Value>();
+    assert_eq!(first["items"][0]["state"], "submitting");
+    assert_eq!(first["items"][1]["state"], "submitted");
+    let cursor = first["nextCursor"].as_str().unwrap();
+    let next = server
+        .get(&format!("{path}?processingOnly=true&limit=2&afterId={cursor}"))
+        .await;
+    next.assert_status_ok();
+    let next = next.json::<Value>();
+    assert_eq!(next["items"].as_array().unwrap().len(), 2);
+    assert_eq!(next["items"][0]["state"], "submitting");
+    assert_eq!(next["items"][1]["state"], "submitted");
+    assert!(next["nextCursor"].is_null());
+    let summary = server.get(&format!("{path}/summary?processingOnly=true&limit=1")).await;
+    summary.assert_status_ok();
+    let summary = summary.json::<Value>();
+    assert_eq!(summary["matchedCount"], 4);
+    assert_eq!(summary["byState"], json!({"submitting": 2, "submitted": 2}));
+    let report = server
+        .get(&format!("/api/runs/{run}/reports/run?processingOnly=true"))
+        .await;
+    report.assert_status_ok();
+    let report = report.json::<Value>();
+    assert_eq!(report["scope"]["filters"]["processingOnly"], true);
+    assert_eq!(report["operations"].as_array().unwrap().len(), 4);
+    assert!(
+        report["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|operation| { matches!(operation["state"].as_str(), Some("submitting" | "submitted")) })
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires isolated MariaDB"]
 async fn migration_alerts_count_recent_confirmed_automatic_reversals_for_both_policies() {
     let (entries, server, cooling, filesystem) = history_fixture("reversals").await;
     let (_, _, warming, _) = history_fixture("reverse-policy").await;

@@ -1,0 +1,52 @@
+.rbh-execution-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--rbh-state-color);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.rbh-execution-state-dot {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+}
+
+.rbh-execution-state-marker {
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--rbh-state-dot);
+}
+
+.rbh-execution-state-list { gap: 6px; font-size: 14px; font-weight: 500; line-height: 22px; }
+.rbh-execution-state-list-marker { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 12px; width: 12px; height: 12px; color: var(--rbh-state-dot); font-size: 12px; line-height: 1; }
+
+.rbh-execution-state-capsule {
+  box-sizing: border-box;
+  height: 32px;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 14px;
+  border-radius: 16px;
+  background: var(--rbh-state-background);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 22px;
+  letter-spacing: 0.0115em;
+}
+
+.rbh-execution-state-capsule[data-state='queued'] { color: #067894; }
+.rbh-execution-state-capsule[data-state='running'] { color: #1668db; }
+
+.rbh-execution-state-capsule > .anticon {
+  flex-shrink: 0;
+  color: inherit;
+  font-size: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rbh-execution-state-capsule .anticon-spin { animation: none; }
+}

@@ -27,7 +27,11 @@ const RUN_HISTORY_FIELDS: &str = "CAST(r.id AS CHAR) AS id_exact, CAST(r.policy_
             rule_entry.action_type, JSON_VALUE(rev.definition, '$.spec.rules.defaults.action.type')
         ) = 'lustre.pool_migrate'
     ) AS is_pool_migration,
-        CAST(r.estimated_bytes AS CHAR) AS estimated_bytes_exact";
+        CAST(r.estimated_bytes AS CHAR) AS estimated_bytes_exact,
+        CASE WHEN r.state = 'queued' THEN r.created_at
+             WHEN r.state = 'previewed' THEN r.started_at
+             WHEN r.state IN ('paused','finished','deferred','cancelled') THEN r.updated_at
+        END AS state_event_at";
 const ACTIVATION_MODE: &str =
     "IF(JSON_VALUE(rev.definition, '$.spec.execution.activation.mode') = 'enforced', 'enforced', 'preview')";
 const POLICY_WITH_LATEST_RUN: &str =
@@ -89,6 +93,8 @@ pub struct RunHistory {
     /// Identifies pool migration from the policy revision this run used.
     pub is_pool_migration: bool,
     pub estimated_bytes_exact: Option<String>,
+    /// Time of the event represented by the current state; running has no terminal event.
+    pub state_event_at: Option<DateTime<Utc>>,
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub has_pending_operations: Option<bool>,
@@ -125,6 +131,13 @@ pub enum RunActivationMode {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum RunTriggerSource {
+    Scheduled,
+    Manual,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RunGroup {
     Running,
     Paused,
@@ -147,6 +160,7 @@ pub struct RunSearch {
     pub run_id: Option<u64>,
     pub state: Option<RunState>,
     pub activation_mode: Option<RunActivationMode>,
+    pub trigger_source: Option<RunTriggerSource>,
     pub before_id: Option<u64>,
     pub limit: u16,
     pub page: Option<u32>,
@@ -198,6 +212,12 @@ fn run_query<'a>(select: &str, filter: &'a RunSearch) -> QueryBuilder<'a, MySql>
         query.push(format!(" AND {ACTIVATION_MODE} = ")).push_bind(match mode {
             RunActivationMode::Enforced => "enforced",
             RunActivationMode::Preview => "preview",
+        });
+    }
+    if let Some(source) = &filter.trigger_source {
+        query.push(" AND r.trigger_source = ").push_bind(match source {
+            RunTriggerSource::Scheduled => "scheduled",
+            RunTriggerSource::Manual => "manual",
         });
     }
     if let Some(group) = &filter.group {
@@ -258,6 +278,8 @@ pub struct OperationFilter {
     #[serde(rename = "pathContains", skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     pub exceptions_only: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub processing_only: bool,
     pub fid: Option<LuFid>,
 }
 
@@ -265,6 +287,9 @@ impl OperationFilter {
     fn constrain<'a>(&'a self, query: &mut QueryBuilder<'a, MySql>) {
         if self.exceptions_only {
             query.push(" AND o.state IN ('failed','deferred','unknown')");
+        }
+        if self.processing_only {
+            query.push(" AND o.state IN ('submitting','submitted')");
         }
         if let Some(state) = self.state {
             query.push(" AND o.state = ").push_bind(state);

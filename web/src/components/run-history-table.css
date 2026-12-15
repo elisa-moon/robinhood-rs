@@ -1,0 +1,143 @@
+.rbh-run-list-actions .rbh-action-more,
+.rbh-run-actions-menu .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled) .ant-dropdown-menu-title-content {
+  color: var(--rbh-color-primary);
+}
+
+.rbh-run-list-metric { color: #262626; font-size: 16px; font-weight: 600; line-height: 24px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rbh-run-list-metric small, .rbh-run-list-unit { color: #595959; font-size: 12px; font-weight: 400; }
+.rbh-run-list-separator { margin-inline: 6px; font-weight: 400; }
+.rbh-run-list-placeholder { color: #939393; }
+.rbh-run-list-event-time { display: inline-flex; align-items: center; gap: 6px; color: #939393; font-size: 12px; line-height: 20px; white-space: nowrap; }
+.rbh-run-list-event-time > .anticon { flex-shrink: 0; font-size: 12px; }
+
+.rbh-run-list-summary { display: inline-flex; align-items: center; flex: none; gap: 2px; }
+.rbh-run-list-exception {
+  position: relative;
+  align-self: flex-start;
+  margin-top: 0.5px;
+  padding-inline: 5px;
+  border-radius: 4px;
+  background: #fff3dc;
+  color: #8a530f;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.rbh-run-list-exception::before {
+  position: absolute;
+  inset-inline-start: -5.3px;
+  top: 9px;
+  width: 6.5px;
+  height: 7px;
+  background: inherit;
+  clip-path: polygon(0 50%, 100% 0, 100% 100%);
+  content: '';
+  pointer-events: none;
+}
+
+.rbh-run-list-more.ant-btn {
+  --more-hover: #eaf2ff;
+  --more-border: #abc9f7;
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+}
+.rbh-run-list-menu {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: url('./migration-summary/more.svg') center no-repeat;
+}
+.rbh-run-list-more[data-exception="true"] {
+  --more-hover: #ffe5bc;
+  --more-border: #f6c16c;
+}
+.rbh-run-list-more[data-exception="true"] .rbh-run-list-menu {
+  background-color: #fff3df;
+  background-image: url('./migration-summary/more-warning.svg');
+}
+.rbh-run-list-more.ant-btn.ant-btn-text:is(:hover, :focus-visible, .ant-popover-open) {
+  background-color: var(--more-hover);
+  border-color: var(--more-border);
+}
+.rbh-run-list-more:is(:hover, :focus-visible, .ant-popover-open) .rbh-run-list-menu {
+  background-color: transparent;
+}
+
+.rbh-migration-popover .ant-popover-inner {
+  box-sizing: border-box;
+  min-width: 224px;
+  padding: 0 15px 4px;
+  background: #fff;
+  border: 1px solid #dfe6ef;
+  border-radius: 8px;
+  box-shadow: 0 6px 19px #14264721;
+}
+.rbh-migration-popover::before {
+  position: absolute;
+  z-index: 1;
+  left: var(--arrow-x);
+  top: -6px;
+  width: 14px;
+  height: 8px;
+  transform: translateX(-50%);
+  background: url('./migration-summary/arrow-border.svg') center no-repeat,
+    url('./migration-summary/arrow.svg') center no-repeat;
+  content: '';
+}
+.rbh-migration-popover.ant-popover-placement-top::before {
+  top: auto;
+  bottom: -6px;
+  transform: translateX(-50%) scaleY(-1);
+}
+.rbh-migration-summary {
+  width: 100%;
+  border-spacing: 0;
+  white-space: nowrap;
+  text-align: left;
+  font-size: 13px;
+  line-height: 20px;
+  color: #344256;
+}
+.rbh-migration-summary:has(tbody > tr:nth-child(3):last-child) { border-spacing: 0 2px; }
+.rbh-migration-summary th {
+  box-sizing: border-box;
+  height: 38px;
+  padding: 0;
+  border-bottom: 1px solid #ebeff4;
+  font-weight: 700;
+  color: #24344b;
+}
+.rbh-migration-summary th:last-child {
+  text-align: right;
+  font-size: 12px;
+  font-weight: 400;
+  color: #687a92;
+}
+.rbh-migration-summary td { height: 28px; padding: 0; }
+.rbh-migration-summary td:last-child {
+  padding-left: 12px;
+  text-align: right;
+  color: #202b3c;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.rbh-migration-summary [data-state] {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 9px;
+  vertical-align: -2px;
+  background: center no-repeat;
+}
+.rbh-migration-summary [data-state="submitting"] { background-image: url('./migration-summary/processing.svg'); }
+.rbh-migration-summary [data-state="submitted"] { background-image: url('./migration-summary/received.svg'); }
+.rbh-migration-summary [data-state="unknown"] { background-image: url('./migration-summary/unconfirmed.svg'); }
+.rbh-migration-summary [data-state="failed"] { background-image: url('./migration-summary/failed.svg'); }
+.rbh-migration-summary [data-state="deferred"] { background-image: url('./migration-summary/skipped.svg'); }

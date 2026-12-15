@@ -3,10 +3,10 @@ import { CloseCircleFilled, FilterFilled } from '@ant-design/icons';
 import { Tag } from 'antd';
 
 /** 三个列表共用的统计筛选回显，关闭只移除对应统计条件。 */
-export default function StatisticFilterTag({ label, onClear }: { label: string; onClear: () => void }) {
+export default function StatisticFilterTag({ label, content, onClear }: { label: string; content?: ReactNode; onClear: () => void }) {
   return <Tag className="rbh-statistic-filter-tag">
     <FilterFilled aria-hidden />
-    {label}
+    {content ?? label}
     <button type="button" className="ant-tag-close-icon" aria-label={`清除${label}筛选`} onClick={onClear}>
       <CloseCircleFilled aria-hidden />
     </button>

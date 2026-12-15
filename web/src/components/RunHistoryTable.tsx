@@ -1,5 +1,9 @@
+import RunControls from '@/components/RunControls';
+import RunReportExport from '@/components/RunReportExport';
+import RevisionIcon from '@/components/RevisionIcon';
+import ExecutionTriggerLabel from '@/components/ExecutionTriggerLabel';
 import { EMPTY_TEXT } from '@/components/utils/symbols';
-import { RedoOutlined } from '@ant-design/icons';
+import { ClockCircleOutlined, ExportOutlined, RedoOutlined } from '@ant-design/icons';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { Link, useNavigate, useSearchParams } from '@umijs/max';
 import { Button, Card, Flex, Grid, Input, Popover, Tooltip, Typography } from 'antd';
@@ -7,22 +11,83 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import RunPageResults from '@/components/RunPageResults';
 import NoData from '@/components/Display/NoData';
 import StatisticFilterTag, { ToolbarFilterTags } from '@/components/StatisticFilterTag';
-import { ExecutionStatus, FileBytes, executionMode, executionTime, executionTrigger, runEndLabel, runStateOptions } from '@/components/ExecutionStatus';
-import { RunResultCounts } from '@/components/RunResults';
+import { ExecutionModeTag, ExecutionStatus, FileBytes, exceptionStates, isActiveRun, executionTime, operationStateLabel, runStateOptions } from '@/components/ExecutionStatus';
 import { executionFilters, listRunPage, parseRunGroup, runGroupLabels, runDetailsPath, type RunFilters, type RunHistory } from '@/services/executions';
-import { policyDetailsPath } from '@/services/policies';
+import { getPolicy, scopedPolicyDetailsPath } from '@/services/policies';
+import './run-history-table.css';
 
 /** 列筛选由服务端执行：把选中的状态/模式写回 URL，游标分页随之回到第 1 页。 */
 type ColumnFilters = {
   state?: string;
   activationMode?: string;
-  onFilter: (key: 'state' | 'activationMode', value?: string) => void;
+  triggerSource?: RunFilters['triggerSource'];
 };
+
+function ResultMetric({ count, bytes }: { count: number; bytes: string | null }) {
+  return <span className="rbh-run-list-metric"><span className="rbh-run-list-count">{count.toLocaleString('zh-CN')}</span>{' '}
+    <small>个</small><span className="rbh-run-list-separator">/</span>
+    <FileBytes value={bytes} unitClassName="rbh-run-list-unit" />
+  </span>;
+}
+
+function stateEventAt(row: RunHistory) {
+  if (row.state === 'queued') return undefined;
+  if (row.state === 'running') return row.startedAt;
+  if (row.stateEventAt) return row.stateEventAt;
+  if (row.state === 'previewed') return row.startedAt;
+  if (['finished', 'deferred', 'cancelled'].includes(row.state)) return row.finishedAt;
+  return undefined;
+}
+
+const otherMigrationStates = ['submitting', 'submitted', 'unknown', 'failed', 'deferred'];
+
+function MigrationSummary({ counts, isPoolMigration }: { counts: Record<string, number>; isPoolMigration?: boolean }) {
+  const states = otherMigrationStates.filter(state => counts[state] > 0);
+  if (!states.length) return null;
+
+  const exceptionCount = exceptionStates.reduce((sum, state) => sum + (counts[state] ?? 0), 0);
+  return (
+    <span className="rbh-run-list-summary">
+      <Popover trigger={['hover', 'focus']} placement="bottom" align={{ offset: [-20, 8] }}
+        arrow={false} classNames={{ root: 'rbh-migration-popover' }} destroyOnHidden
+        content={
+          <table className="rbh-migration-summary">
+            <thead><tr><th scope="col">其他汇总</th><th scope="col">文件数</th></tr></thead>
+            <tbody>
+              {states.map(state => (
+                <tr key={state}>
+                  <td><span aria-hidden data-state={state} />{operationStateLabel(state)}</td>
+                  <td>{counts[state].toLocaleString('zh-CN')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        }>
+        <Button type="text" size="small" className="rbh-run-list-more" data-exception={exceptionCount > 0}
+          aria-label={isPoolMigration === false ? '查看其他操作指标' : '查看其他迁移指标'} icon={<span className="rbh-run-list-menu" aria-hidden />}
+          onClick={event => event.stopPropagation()} />
+      </Popover>
+      {exceptionCount > 0 && (
+        <span className="rbh-run-list-exception">异常 {exceptionCount.toLocaleString('zh-CN')}</span>
+      )}
+    </span>
+  );
+}
+
+function MigrationResult({ run }: { run: RunHistory }) {
+  if (run.activationMode === 'preview' || run.state === 'previewed') return EMPTY_TEXT;
+  const results = run.operationResults;
+  if (!results?.matchedCount) return <span className="rbh-run-list-placeholder">{run.isPoolMigration === false ? '未执行' : '未迁移'}</span>;
+  return <Flex align="center" gap={6} wrap>
+    <ResultMetric count={results.byState.completed ?? 0} bytes={results.completedLogicalBytes} />
+    <MigrationSummary counts={results.byState} isPoolMigration={run.isPoolMigration} />
+  </Flex>;
+}
 
 const runDetailUrl = (id: string, detailQuery: string) =>
   `${runDetailsPath(id)}${detailQuery ? `?${detailQuery}` : ''}`;
 
-function PolicyRevisionLink({ row, compact }: { row: RunHistory; compact: boolean }) {
+function PolicyRevisionLink({ row, compact, detailQuery }: { row: RunHistory; compact: boolean; detailQuery: string }) {
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const [nameClipped, setNameClipped] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -43,20 +108,21 @@ function PolicyRevisionLink({ row, compact }: { row: RunHistory; compact: boolea
 
   const policyName = row.policyName ?? `策略 #${row.policyIdExact}`;
   const revision = `修订 ${row.revisionExact}`;
-  const label = `${policyName} · ${revision}`;
+  const label = `${policyName} ${revision}`;
   return (
-    <>
-      <Tooltip title={`${label}（点击查看修订版策略详情）`} trigger={['hover', 'focus']} open={tooltipOpen} onOpenChange={setTooltipOpen}>
-        <Link aria-label={label}
+    <Flex gap={20} align="center" justify="space-between" style={{ width: '100%' }}>
+      <div style={{ minWidth: 0 }}>
+      <Tooltip title="查看记录详情" trigger={['hover', 'focus']} open={tooltipOpen} onOpenChange={setTooltipOpen}>
+        <Link aria-label={`${label}，执行记录 #${row.idExact}`}
           style={{ display: 'inline-block', maxWidth: compact ? 72 : 228, overflowWrap: 'anywhere' }}
-          to={policyDetailsPath(row.policyIdExact, row.revisionExact)}
+          to={runDetailUrl(row.idExact, detailQuery)}
         >
           {compact ? <>
             <Typography.Paragraph ellipsis={{ rows: 2, onEllipsis: setNameClipped }}
               style={{ marginBottom: 0, color: 'inherit', overflowWrap: 'anywhere' }}
             >{policyName}</Typography.Paragraph>
-            <span style={{ display: 'block' }}>{revision}</span>
-          </> : label}
+            <span style={{ display: 'block' }}><RevisionIcon /> {revision}</span>
+          </> : <>{policyName}<span style={{ marginLeft: 8 }}><RevisionIcon /> {revision}</span></>}
         </Link>
       </Tooltip>
       {compact && nameClipped && (
@@ -70,11 +136,15 @@ function PolicyRevisionLink({ row, compact }: { row: RunHistory; compact: boolea
           </Popover>
         </div>
       )}
-    </>
+      </div>
+      <Tooltip title="跳转查看策略详情" trigger={['hover', 'focus']}>
+        <Link to={scopedPolicyDetailsPath(row.policyIdExact, row.revisionExact)} aria-label={`跳转查看策略详情，${label}`} style={{ flexShrink: 0 }}><ExportOutlined /></Link>
+      </Tooltip>
+    </Flex>
   );
 }
 
-const columns = (detailQuery: string, active: ColumnFilters, compact: boolean): ProColumns<RunHistory>[] => [
+const columns = (detailQuery: string, active: ColumnFilters, compact: boolean, onControlled: () => void): ProColumns<RunHistory>[] => [
   { title: 'ID', width: compact ? 80 : 96,
     onCell: () => ({ style: { cursor: 'text' }, onClick: (event) => event.stopPropagation() }),
     render: (_, row) => (
@@ -82,69 +152,48 @@ const columns = (detailQuery: string, active: ColumnFilters, compact: boolean): 
         {row.idExact}
       </span>
     ) },
-  { title: '修订版策略', width: compact ? 96 : 260, render: (_, row) => <PolicyRevisionLink row={row} compact={compact} /> },
-  { title: '操作', key: 'actions', width: compact ? 64 : 90, render: (_, row) => (
-    <Link aria-label={`运行 ${row.idExact} 详情`} to={runDetailUrl(row.idExact, detailQuery)}>详情</Link>
-  ) },
+  { title: '执行策略', width: compact ? 128 : 280, render: (_, row) => <PolicyRevisionLink row={row} compact={compact} detailQuery={detailQuery} /> },
+  { title: '操作', key: 'controls', width: compact ? 128 : 150, className: 'rbh-run-list-actions',
+    onCell: () => ({ style: { paddingLeft: compact ? 8 : 24 } }),
+    onHeaderCell: () => ({ style: { paddingLeft: compact ? 8 : 24 } }), render: (_, row) => isActiveRun(row.state)
+    ? <RunControls run={row} inline refresh={onControlled} /> : <RunReportExport id={row.idExact} /> },
   {
-    title: '触发 / 模式', key: 'activationMode', width: 140,
-    filters: [{ text: '只评估', value: 'preview' }, { text: '实际迁移或执行', value: 'enforced' }],
+    title: '运行状态', key: 'state', width: 205,
+    filters: runStateOptions.map(({ value, label }) => ({ text: label, value })),
+    filteredValue: active.state ? [active.state] : null,
+    onFilter: () => true,
+    render: (_, row) => {
+      const eventAt = stateEventAt(row);
+      return <Flex vertical gap={4} align="start" className="rbh-run-list-state">
+        <ExecutionStatus appearance="list" state={row.state} reason={row.reason} hasPendingOperations={row.hasPendingOperations}
+          isPoolMigration={row.isPoolMigration} />
+        {eventAt && <span className="rbh-run-list-event-time"><ClockCircleOutlined aria-hidden />
+          <time dateTime={eventAt}>{executionTime(eventAt)}</time>
+        </span>}
+      </Flex>;
+    },
+  },
+  {
+    title: '触发方式', key: 'triggerSource', width: 125,
+    filters: [{ text: '自动触发', value: 'scheduled' }, { text: '手动触发', value: 'manual' }],
+    filterMultiple: false,
+    filteredValue: active.triggerSource ? [active.triggerSource] : null,
+    onFilter: () => true,
+    render: (_, row) => <ExecutionTriggerLabel source={row.triggerSource} />,
+  },
+  {
+    title: '执行模式', key: 'activationMode', width: 125,
+    filters: [{ text: '只评估', value: 'preview' }, { text: '实际执行（含迁移）', value: 'enforced' }],
     filterMultiple: false,
     filteredValue: active.activationMode ? [active.activationMode] : null,
     // 本地不再删行：过滤条件交给后端，避免与游标分页的数据集不一致。
     onFilter: () => true,
-    render: (_, row) => (
-      <Flex vertical gap={4}>
-        <span>{executionTrigger(row)}</span>
-        <Typography.Text type="secondary">{executionMode(row.activationMode, row.isPoolMigration)}</Typography.Text>
-      </Flex>
-    ),
+    render: (_, row) => <ExecutionModeTag mode={row.activationMode} isPoolMigration={row.isPoolMigration} triggerStyle />,
   },
-  {
-    title: '运行状态', key: 'state', width: 165,
-    filters: runStateOptions.map(({ value, label }) => ({ text: label, value })),
-    filteredValue: active.state ? [active.state] : null,
-    onFilter: () => true,
-    render: (_, row) => (
-      <Flex vertical gap={4} align="start">
-        <ExecutionStatus state={row.state} reason={row.reason} hasPendingOperations={row.hasPendingOperations}
-          isPoolMigration={row.isPoolMigration} />
-        {row.state === 'running' && row.reason === 'migration_reconciliation_pending' && (
-          <Typography.Text type="secondary">已停止安排新迁移</Typography.Text>
-        )}
-      </Flex>
-    ),
-  },
-  { title: '时间', width: 265, render: (_, row) => (
-    <Flex vertical gap={4}>
-      {row.startedAt && <span>评估完成 {executionTime(row.startedAt)}</span>}
-      {row.finishedAt && (row.state !== 'previewed' || !row.startedAt) && (
-        <Typography.Text type="secondary">{runEndLabel(row)} {executionTime(row.finishedAt)}</Typography.Text>
-      )}
-      {!row.startedAt && !row.finishedAt && <span>已排队 {executionTime(row.createdAt)}</span>}
-    </Flex>
-  ) },
-  { title: '评估结果', width: 200, render: (_, row) => row.candidateCount == null ? EMPTY_TEXT : (
-    <Flex vertical gap={4}>
-      <span>符合{row.isPoolMigration ? '迁移' : ''}规则 {row.candidateCount.toLocaleString('zh-CN')} 个</span>
-      <Typography.Text type="secondary">总大小 <FileBytes value={row.estimatedBytesExact} /></Typography.Text>
-    </Flex>
-  ) },
-  { title: '文件结果', width: 250, render: (_, row) => {
-    if (row.state === 'previewed') return row.isPoolMigration ? '只评估，未移动文件' : '只评估，未执行操作';
-    if (!row.operationResults?.matchedCount) return EMPTY_TEXT;
-    const { operationResults, isPoolMigration } = row;
-    return (
-      <Flex gap={4} vertical>
-        <RunResultCounts results={operationResults} isPoolMigration={isPoolMigration} />
-        {(operationResults.byState.completed ?? 0) > 0 && (
-          <Typography.Text type="secondary">已{isPoolMigration ? '迁移' : '完成'}文件总大小{' '}
-            <FileBytes value={operationResults.completedLogicalBytes} />
-          </Typography.Text>
-        )}
-      </Flex>
-    );
-  } },
+  { title: '评估结果', width: 200, render: (_, row) => row.candidateCount == null
+    ? <span className="rbh-run-list-placeholder">{isActiveRun(row.state) ? '评估未结束' : '未完成评估'}</span>
+    : <ResultMetric count={row.candidateCount} bytes={row.estimatedBytesExact} /> },
+  { key: 'result', title: '迁移情况', width: 225, render: (_, row) => <MigrationResult run={row} /> },
 ];
 
 function RunFilterForm({
@@ -157,9 +206,10 @@ function RunFilterForm({
   inline?: boolean;
   /** 列表页刷新入口：放在「查询」右侧，统计与列表一起刷新并回第 1 页。 */
   refresh?: () => void;
+  onControlled?: () => void;
 }) {
   const [values, setValues] = useState(filter);
-  const hasFilter = (input: RunFilters) => Boolean(input.group || input.runId || input.state || input.activationMode || input.policyName ||
+  const hasFilter = (input: RunFilters) => Boolean(input.group || input.runId || input.state || input.activationMode || input.triggerSource || input.policyName ||
     (policyId === undefined && input.policyId));
   return (
     <form className={inline ? 'rbh-filter-form rbh-filter-inline' : 'rbh-filter-form'} onSubmit={(event) => {
@@ -188,7 +238,7 @@ function RunFilterForm({
   );
 }
 
-export default function RunHistoryTable({ policyId, variant = 'card', refreshKey, resetKey, refresh }: {
+export default function RunHistoryTable({ policyId, variant = 'card', refreshKey, resetKey, refresh, onControlled }: {
   policyId?: string;
   /** card：详情页沿用卡片外壳；plain：列表页去卡片，筛选条与刷新同排 */
   variant?: 'card' | 'plain';
@@ -198,22 +248,37 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
   resetKey?: number;
   /** 列表页刷新入口：由 /runs 注入，渲染在「查询」右侧。 */
   refresh?: () => void;
+  onControlled?: () => void;
 }) {
   const [params, setParams] = useSearchParams();
   const screens = Grid.useBreakpoint();
   const navigate = useNavigate();
+  const [controlRefreshKey, setControlRefreshKey] = useState(0);
   const [sequence, setSequence] = useState(0);
   const policy = policyId ?? params.get('policyId');
   const policyName = params.get('policyName');
+  const [policyLabel, setPolicyLabel] = useState<{ id: string; name: string }>();
+  useEffect(() => {
+    if (variant !== 'plain' || !policy) return;
+    const controller = new AbortController();
+    getPolicy(policy, controller.signal).then(({ definition }) => {
+      if (!controller.signal.aborted) setPolicyLabel({ id: policy, name: definition.metadata.name });
+    }).catch(() => {
+      // 名称读取失败时用执行记录里的名称或策略 ID 回显，筛选仍可清除。
+    });
+    return () => controller.abort();
+  }, [policy, variant]);
   const runId = params.get('runId');
   const group = parseRunGroup(params.get('runGroup'));
   const state = params.get('runState');
   const requestedMode = params.get('activationMode');
   const activationMode = requestedMode === 'preview' || requestedMode === 'enforced' ? requestedMode : null;
+  const requestedTrigger = params.get('triggerSource');
+  const triggerSource = requestedTrigger === 'scheduled' || requestedTrigger === 'manual' ? requestedTrigger : undefined;
   const filter = useMemo<RunFilters>(() => ({
     group, policyId: policy ?? undefined, policyName: policyName ?? undefined,
-    runId: runId ?? undefined, state: state ?? undefined, activationMode: activationMode ?? undefined,
-  }), [policy, policyName, runId, state, activationMode, group]);
+    runId: runId ?? undefined, state: state ?? undefined, activationMode: activationMode ?? undefined, triggerSource,
+  }), [policy, policyName, runId, state, activationMode, triggerSource, group]);
   const load = useCallback((page: number, signal: AbortSignal, paginationToken?: string) => listRunPage(filter, page, signal, paginationToken), [filter]);
   const filterKey = JSON.stringify(filter);
   // 运行详情的链接带上当前列表筛选，关闭抽屉回到 /runs 后列表保持同一筛选（如 policyId）。
@@ -225,31 +290,41 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
     if (group) next.set('runGroup', group);
     if (state) next.set('runState', state);
     if (activationMode) next.set('activationMode', activationMode);
+    if (triggerSource) next.set('triggerSource', triggerSource);
     return next.toString();
-  }, [policy, policyName, runId, state, activationMode, group]);
+  }, [policy, policyName, runId, state, activationMode, triggerSource, group]);
   const tableColumns = columns(detailQuery, {
     state: filter.state,
     activationMode: filter.activationMode,
-    onFilter: (key, value) => apply({ ...filter, [key]: value }),
-  }, screens.xs === true);
+    triggerSource: filter.triggerSource,
+  }, screens.xs === true, () => { setControlRefreshKey(value => value + 1); onControlled?.(); });
   const tableWidth = tableColumns.reduce((sum, column) => sum + (typeof column.width === 'number' ? column.width : 0), 0);
 
   function apply(values: RunFilters) {
     setParams(executionFilters(params, {
       policyId: policyId ?? values.policyId,
       runGroup: values.group, policyName: values.policyName, runId: values.runId, runState: values.state, activationMode: values.activationMode,
+      triggerSource: values.triggerSource,
     }));
     setSequence((value) => value + 1);
   }
 
-  const activeFilter = filter.group || filter.policyName || filter.runId || filter.state || filter.activationMode || (filter.policyId && !policyId);
+  const activeFilter = filter.group || filter.policyName || filter.runId || filter.state || filter.activationMode || filter.triggerSource || (filter.policyId && !policyId);
   const results = (
     <RunPageResults key={`${filterKey}/${sequence}`} load={load} refreshable={variant === 'card'}
-      refreshKey={refreshKey} resetKey={variant === 'plain' ? resetKey : undefined}>
-      {(rows) => <ProTable columns={tableColumns} rowKey="idExact" dataSource={rows} search={false}
+      refreshKey={(refreshKey ?? 0) + controlRefreshKey} resetKey={variant === 'plain' ? resetKey : undefined}>
+      {(rows) => <ProTable columns={rows.some(row => row.isPoolMigration === false)
+        ? tableColumns.map(column => column.key === 'result' ? { ...column, title: '处理情况' } : column)
+        : tableColumns} rowKey="idExact" dataSource={rows} search={false}
         options={false} headerTitle={false} toolBarRender={variant === 'plain' ? () => [
-          filter.group && <ToolbarFilterTags key="statistic-filter"><StatisticFilterTag label={runGroupLabels[filter.group]}
-            onClear={() => apply({ ...filter, group: undefined })} /></ToolbarFilterTags>,
+          (filter.group || (filter.policyId && !policyId)) && <ToolbarFilterTags key="active-filters">
+            {filter.group && <StatisticFilterTag label={runGroupLabels[filter.group]}
+              onClear={() => apply({ ...filter, group: undefined })} />}
+            {filter.policyId && !policyId && <StatisticFilterTag
+              label={(policyLabel?.id === filter.policyId ? policyLabel.name : undefined)
+                ?? rows.find(row => row.policyIdExact === filter.policyId)?.policyName ?? `策略 #${filter.policyId}`}
+              onClear={() => apply({ ...filter, policyId: undefined })} />}
+          </ToolbarFilterTags>,
           <div key="search" className="rbh-runs-toolbar">
             <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} inline refresh={refresh} />
           </div>,
@@ -257,15 +332,17 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
         onChange={(_, tableFilters) => {
           const nextState = tableFilters.state?.[0] == null ? undefined : String(tableFilters.state[0]);
           const nextMode = tableFilters.activationMode?.[0] == null ? undefined : String(tableFilters.activationMode[0]);
-          if (nextState !== filter.state) {
-            const incompatibleGroup = nextState && (
+          const source = tableFilters.triggerSource?.[0];
+          const nextTrigger = source === 'scheduled' || source === 'manual' ? source : undefined;
+          if (nextState !== filter.state || nextMode !== filter.activationMode || nextTrigger !== filter.triggerSource) {
+            const incompatibleGroup = nextState !== filter.state && nextState && (
               (filter.group === 'paused' && nextState !== 'paused')
               || (filter.group === 'running' && nextState !== 'running')
               || (filter.group === 'ended' && ['queued', 'running', 'paused'].includes(nextState))
             );
-            apply({ ...filter, state: nextState, group: incompatibleGroup ? undefined : filter.group });
+            apply({ ...filter, state: nextState, activationMode: nextMode, triggerSource: nextTrigger,
+              group: incompatibleGroup ? undefined : filter.group });
           }
-          else if (nextMode !== filter.activationMode) apply({ ...filter, activationMode: nextMode });
         }}
         onRow={variant === 'plain' ? (row) => ({
           onClick: (event) => {

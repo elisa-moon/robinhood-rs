@@ -1,3 +1,4 @@
+import RevisionIcon from '@/components/RevisionIcon';
 import { history, Link } from '@umijs/max';
 import { Alert, Button, Card, Col, Flex, Form, Input, Modal, Row, Spin, Steps, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -346,7 +347,7 @@ function Editor({ initial, settings: initialSettings, base: initialBase, filesys
             }))} />
         </Card>
         <div className="rbh-detail-meta">
-          {initialBase && <Tag>编辑修订 {base?.revision}</Tag>}
+          {initialBase && <Tag>编辑 <RevisionIcon /> 修订 {base?.revision}</Tag>}
           <Button disabled={busy || recoveryRequired} onClick={reset}>重置表单</Button>
         </div>
         {failure && (
@@ -472,7 +473,7 @@ function PolicyWizardDrawer({ id, onClose, registrations, policies, filesystemNa
       open
       title={title}
       width={960}
-      subTitle={row ? `策略 #${row.idExact} · 修订 ${row.revisionExact}` : undefined}
+      subTitle={row ? <>策略 #{row.idExact} · <RevisionIcon /> 修订 {row.revisionExact}</> : undefined}
       onClose={onClose}
     >
       {(state.status === 'loading' || inventory.status === 'loading' || (!registrations && !membershipError)) && (

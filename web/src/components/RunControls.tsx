@@ -1,13 +1,15 @@
 import { Alert, Button, Flex, Input, Modal, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
-import { controlRun, type RunControl, type RunDetail } from '@/services/executions';
+import { controlRun, type RunControl, type RunHistory } from '@/services/executions';
 import { writeError, writerTransportAllowed } from '@/services/policies';
 import { requestError } from '@/services/useInventory';
+import ActionColumn from './Display/ActionColumn';
 import { isActiveRun } from './ExecutionStatus';
+import { downloadRunReports, reportTooltip } from './RunReportExport';
 
-const labels = { pause: '暂停', resume: '恢复', cancel: '取消本轮' };
+const labels = { pause: '暂停', resume: '恢复', cancel: '取消' };
 
-export default function RunControls({ run, refresh }: { run: RunDetail; refresh: () => void }) {
+export default function RunControls({ run, refresh, inline = false }: { run: RunHistory; refresh: () => void; inline?: boolean }) {
   const [action, setAction] = useState<RunControl>();
   const [requiresToken, setRequiresToken] = useState(false);
   const [token, setToken] = useState('');
@@ -51,6 +53,13 @@ export default function RunControls({ run, refresh }: { run: RunDetail; refresh:
   }
 
   const control = run.state === 'paused' ? 'resume' : 'pause';
+  const inlineControl = (key: RunControl) => ({
+    key, title: labels[key], node: (
+      <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => setAction(key)}>
+        {labels[key]}
+      </Button>
+    ),
+  });
   const isPreview = run.activationMode === 'preview';
   const stop = run.isPoolMigration
     ? '停止安排新迁移。已经开始的迁移仍可能完成。'
@@ -62,10 +71,18 @@ export default function RunControls({ run, refresh }: { run: RunDetail; refresh:
   };
   return (
     <>
-      {isActiveRun(run.state) && <Flex gap={8}>
-        <Button onClick={() => setAction(control)}>{labels[control]}</Button>
-        <Button danger onClick={() => setAction('cancel')}>{labels.cancel}</Button>
-      </Flex>}
+      {isActiveRun(run.state) && (inline ? (
+        <ActionColumn showNum={2} spaceSize={12} menuClassName="rbh-run-actions-menu" actions={[
+          inlineControl(control),
+          inlineControl('cancel'),
+          { key: 'export', title: '导出报告', tooltipTitle: reportTooltip, handle: () => downloadRunReports(run.idExact) },
+        ]} />
+      ) : (
+        <Flex gap={8} wrap>
+          <Button onClick={() => setAction(control)}>{labels[control]}</Button>
+          <Button danger onClick={() => setAction('cancel')}>{labels.cancel}</Button>
+        </Flex>
+      ))}
       <Modal title={action && labels[action]} open={action !== undefined} onCancel={close} onOk={submit}
         okText={action && labels[action]} cancelText="返回" confirmLoading={busy} closable={!busy}
         keyboard={!busy} maskClosable={false} cancelButtonProps={{ disabled: busy }}

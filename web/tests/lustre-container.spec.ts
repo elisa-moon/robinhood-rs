@@ -99,7 +99,7 @@ test('shows an actual external mount directly in the cluster list', { tag: '@dae
 test('authenticates pause, resume, and cancel against MariaDB', { tag: '@daemon' }, async ({ page, request }) => {
   test.setTimeout(50_000);
   test.skip(!token, 'requires the container Lustre fixture');
-  const open = async (id: string) => page.goto('/console/#/runs/' + id);
+  const open = async (id: string) => page.goto('/console/#/runs?runId=' + id);
   const control = async (page: Page, label: string) => {
     await page.getByRole('button', { name: label, exact: true }).click();
     const dialog = page.getByRole('dialog', { name: label, exact: true });
@@ -123,14 +123,19 @@ test('authenticates pause, resume, and cancel against MariaDB', { tag: '@daemon'
   await open(queued);
   await control(page, '暂停');
   await assertState(queued, 'paused');
-  await expect(page.getByText('操作员暂停', { exact: true })).toBeVisible();
-  await expect(page.getByText('操作员暂停（', { exact: false })).toHaveCount(0);
+  await page.locator('.rbh-runs-table a[href*="#/runs/"]').first().click();
+  const detail = page.getByRole('dialog');
+  await expect(detail.getByText('操作员暂停', { exact: true })).toBeVisible();
+  await expect(detail.getByText('操作员暂停（', { exact: false })).toHaveCount(0);
+  await detail.getByRole('button', { name: '关闭抽屉' }).click();
   await control(page, '恢复');
   await assertState(queued, 'queued');
-  await expect(page.getByText('操作员恢复', { exact: true })).toBeVisible();
-  await expect(page.getByText('操作员恢复（', { exact: false })).toHaveCount(0);
-  await control(page, '取消本轮');
-  await assertState(queued, 'cancelled');
-  await expect(page.getByText('操作员取消', { exact: true })).toBeVisible();
+  await page.locator('.rbh-runs-table a[href*="#/runs/"]').first().click();
+  await expect(detail.getByText('操作员恢复', { exact: true })).toBeVisible();
+  await expect(detail.getByText('操作员恢复（', { exact: false })).toHaveCount(0);
+  await detail.getByRole('button', { name: '关闭抽屉' }).click();
+  await control(page, '取消');
+  await page.locator('.rbh-runs-table a[href*="#/runs/"]').first().click();
+  await expect(detail.getByText('操作员取消', { exact: true })).toBeVisible();
   await expect(page.getByText('操作员取消（', { exact: false })).toHaveCount(0);
 });

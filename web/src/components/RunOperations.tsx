@@ -1,11 +1,12 @@
 import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { useSearchParams } from '@umijs/max';
-import { Button, Descriptions, Drawer, Empty, Flex, Input, Select, Typography } from 'antd';
+import { Button, Descriptions, Drawer, Empty, Flex, Grid, Input, Tooltip, Typography } from 'antd';
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import CursorResults from '@/components/CursorResults';
-import { ExecutionStatus, exceptionStates, executionTime, FileBytes, logicalBytes, operationStateOptions } from '@/components/ExecutionStatus';
-import { fileResultReason, FilteredOperationResults, ReportDownload } from '@/components/RunResults';
+import StatisticFilterTag, { ToolbarFilterTags } from '@/components/StatisticFilterTag';
+import { ExecutionStatus, executionTime, exceptionStates, FileBytes, logicalBytes, operationStateLabel, operationStateOptions } from '@/components/ExecutionStatus';
+import { fileResultReason, OperationSummaryTags, ReportDownload, useOperationSummary } from '@/components/RunResults';
 import { poolMigration } from '@/domain/tieringPolicy';
 import {
   executionFilters, listOperations, operationFilters, operationStateFilterKey, type FileOperation, type OperationFilters,
@@ -77,95 +78,140 @@ function FileResultDetail({ row, close }: { row: FileOperation | undefined; clos
   );
 }
 
-function OperationFilterForm({ filter, apply, isPoolMigration }: { filter: OperationFilters; apply: (filter: OperationFilters) => void; isPoolMigration?: boolean }) {
-  const [values, setValues] = useState(filter);
-  const hasFilter = ({ state, reason, fid, path }: OperationFilters) => Boolean(state || reason || fid || path);
-  const statuses = operationStateOptions(isPoolMigration);
-  return (
-    <form className="console-controls" onSubmit={(event) => {
-      event.preventDefault();
-      apply(values);
-    }}>
-      <label>
-        <Flex vertical gap={4}>文件 FID<Input placeholder="[0x200000401:0x1:0x0]"
-          className="console-mono" maxLength={64} value={values.fid ?? ''}
-          onChange={(event) => setValues({ ...values, fid: event.target.value })} /></Flex>
-      </label>
-      <label>
-        <Flex vertical gap={4}>路径包含<Input value={values.path ?? ''} maxLength={4096}
-          onChange={(event) => setValues({ ...values, path: event.target.value })} /></Flex>
-      </label>
-      <Flex vertical gap={4} className="console-execution-filter">
-        <span>处理结果</span>
-        <Select aria-label="处理结果" placeholder="全部结果" allowClear virtual={false}
-          options={filter.exceptionsOnly ? statuses.filter(({ value }) => exceptionStates.includes(value)) : statuses} value={values.state}
-          onChange={(state) => setValues({ ...values, state })} />
+function textFilter(label: string, placeholder: string, maxLength: number): ProColumns<FileOperation>['filterDropdown'] {
+  return ({ selectedKeys, setSelectedKeys, confirm, clearFilters }) => (
+    <div className="rbh-reason-column-filter" onKeyDown={(event) => event.stopPropagation()}>
+      <Input aria-label={label} placeholder={placeholder} maxLength={maxLength} value={String(selectedKeys[0] ?? '')}
+        onChange={(event) => setSelectedKeys(event.target.value ? [event.target.value] : [])} onPressEnter={() => confirm()} />
+      <Flex gap={8} justify="flex-end">
+        <Button type="primary" size="small" onClick={() => confirm()}>筛选</Button>
+        <Button size="small" onClick={() => clearFilters?.({ confirm: true, closeDropdown: true })}>重置</Button>
       </Flex>
-      <label>
-        <Flex vertical gap={4}>原因码包含<Input placeholder="例如 source_pool_changed" value={values.reason ?? ''} maxLength={255}
-          onChange={(event) => setValues({ ...values, reason: event.target.value })} /></Flex>
-      </label>
-      <Flex gap={8} align="center" style={{ alignSelf: 'end' }}>
+    </div>
+  );
+}
+
+function OperationFilterForm({ id, filter, apply }: {
+  id: string;
+  filter: OperationFilters; apply: (filter: OperationFilters, refreshSummary?: boolean) => void;
+}) {
+  const [values, setValues] = useState(filter);
+  const hasFilter = ({ state, processingOnly, reason, fid, path, exceptionsOnly }: OperationFilters) => Boolean(state || exceptionsOnly || processingOnly || reason || fid || path);
+  const exportExceptions = filter.state ? exceptionStates.includes(filter.state)
+    : !filter.processingOnly && (filter.exceptionsOnly || filter.fid || filter.reason || filter.path);
+  return (
+    <form className="console-controls rbh-operation-filters" onSubmit={(event) => {
+      event.preventDefault();
+      apply(values, true);
+    }}>
+      {(filter.reason || filter.fid || filter.exceptionsOnly) && <ToolbarFilterTags>
+        {filter.exceptionsOnly && <StatisticFilterTag label="异常文件" onClear={() => apply({ ...filter, exceptionsOnly: undefined })} />}
+        {filter.reason && <StatisticFilterTag label={`原因包含：${filter.reason}`}
+          content={<span className="rbh-operation-filter-label" title={`原因包含：${filter.reason}`}>原因包含：{filter.reason}</span>}
+          onClear={() => apply({ ...filter, reason: undefined })} />}
+        {filter.fid && <StatisticFilterTag label={`FID：${filter.fid}`}
+          content={<span className="rbh-operation-filter-label" title={filter.fid}>FID：{filter.fid}</span>}
+          onClear={() => apply({ ...filter, fid: undefined })} />}
+      </ToolbarFilterTags>}
+      <Input aria-label="路径包含" placeholder="路径包含" value={values.path ?? ''} maxLength={4096}
+          onChange={(event) => setValues({ ...values, path: event.target.value })} />
+      <Flex gap={8} align="center" className="rbh-operation-filter-actions">
         <Button type="primary" htmlType="submit">查询</Button>
         <Button disabled={!hasFilter(filter) && !hasFilter(values)}
           onClick={() => { setValues({}); apply({}); }}>重置筛选</Button>
+        {exportExceptions && <ReportDownload id={id} filters={{ ...filter, exceptionsOnly: true }} />}
       </Flex>
     </form>
   );
 }
 
-export default function RunOperations({ id, refreshKey, exceptionsOnly, isPoolMigration }: {
-  id: string; refreshKey: number; exceptionsOnly?: true; isPoolMigration?: boolean;
+export default function RunOperations({ id, refreshKey, isPoolMigration, metricsAvailable = true }: {
+  id: string; refreshKey: number; isPoolMigration?: boolean; metricsAvailable?: boolean;
 }) {
   const [params, setParams] = useSearchParams();
   const [sequence, setSequence] = useState(0);
+  const [summarySequence, setSummarySequence] = useState(0);
   const [selected, setSelected] = useState<string>();
-  const filter = useMemo(() => operationFilters(params, exceptionsOnly), [params, exceptionsOnly]);
-  const { fid, state, reason, path } = filter;
+  const { sm } = Grid.useBreakpoint();
+  const filter = useMemo(() => operationFilters(params), [params]);
+  const { fid, state, processingOnly, exceptionsOnly, reason, path } = filter;
+  const activeState = exceptionsOnly ? 'exceptions' : processingOnly ? 'processing' : state;
+  // 标签保留所有状态的计数；路径、FID 和原因条件仍作用于统计。
+  const summaryScope = useMemo(() => ({ fid, reason, path }), [fid, reason, path]);
+  const summary = useOperationSummary({
+    id, filters: summaryScope, refreshKey: refreshKey + summarySequence, metricsAvailable, activeState,
+  });
   const load = useCallback(
     (cursor: string | undefined, signal: AbortSignal) => listOperations(id, filter, cursor, signal),
     [id, filter],
   );
   const filterKey = JSON.stringify(filter);
   const columns: ProColumns<FileOperation>[] = [
-    { title: 'FID / 文件系统', width: 245, fixed: 'left', render: (_, row) => (
-      <Flex vertical gap={4}>
-        <span className="console-mono">{row.fid}</span>
-        <Typography.Text type="secondary">{row.filesystem}</Typography.Text>
-      </Flex>
+    { title: '文件', key: 'filename', width: 168, fixed: sm ? 'left' : false, render: (_, { idExact, paths, fid }) => {
+      const names = [...new Set(paths?.map(path => path.slice(path.lastIndexOf('/') + 1)).filter(Boolean))].join('、');
+      const label = names || fid || `文件记录 ${idExact}`;
+      return <Tooltip title={label} trigger={['hover', 'focus']}>
+        <button type="button" className="rbh-operation-file-name" aria-haspopup="dialog"
+          onClick={() => setSelected(idExact)}>{label}</button>
+      </Tooltip>;
+    } },
+    { title: '文件大小', width: 96, render: (_, row) => <FileBytes value={row.sizeExact} /> },
+    { title: '路径', width: 255, render: (_, { paths }) => paths?.length
+      ? <Typography.Text className="rbh-operation-file-path" ellipsis={{ tooltip: paths.join('、') }}>{paths.join('、')}</Typography.Text> : EMPTY_TEXT },
+    { title: '处理方式', dataIndex: 'action', width: 128, render: (_, row) => actionLabels[row.action] ?? row.action },
+    { title: '处理结果', key: 'state', dataIndex: 'state', width: 126, filterMultiple: false,
+      filterIcon: () => <span className="rbh-result-column-filter" aria-hidden />,
+      filteredValue: activeState ? [activeState] : null,
+      filters: [{ text: '异常文件', value: 'exceptions' }, { text: '处理中（含 Lustre 已接收）', value: 'processing' }, ...operationStateOptions(isPoolMigration).map(({ label, value }) => ({ text: label, value }))],
+      render: (_, row) => <span className="rbh-operation-state" data-state={row.state}>
+        {operationStateLabel(row.state, row.action === poolMigration)}
+      </span> },
+    { title: '原因', key: 'reason', dataIndex: 'reason', width: 240, filteredValue: reason ? [reason] : null,
+      filterDropdown: textFilter('筛选原因码', '原因码包含', 255),
+      render: (_, row) => <span className="rbh-operation-reason" title={row.reason ?? undefined}>
+        {row.reason ? fileResultReason(row.reason) : '–'}
+      </span> },
+    { title: 'FID / 文件系统', key: 'fid', width: 308, filteredValue: fid ? [fid] : null,
+      filterDropdown: textFilter('文件 FID', '完整 FID', 128), render: (_, row) => (
+      <Typography.Text className="rbh-operation-file-id" ellipsis={{ tooltip: `${row.fid} / ${row.filesystem}` }}>
+        <span className="console-mono">{row.fid}</span> / {row.filesystem}
+      </Typography.Text>
     ) },
-    { title: '操作', width: 128, fixed: 'left', render: (_, row) => <Button type="link" onClick={() => setSelected(row.idExact)}>查看文件结果</Button> },
-    { title: '处理方式', dataIndex: 'action', width: 125, render: (_, row) => actionLabels[row.action] ?? row.action },
-    { title: '处理结果', width: 120, render: (_, row) => (
-      <ExecutionStatus state={row.state} operation isPoolMigration={row.action === poolMigration} />
-    ) },
-    { title: '检查时记录的路径', width: 240, render: (_, { paths }) => paths?.length
-      ? <span className="console-mono">{paths.join('、')}</span> : EMPTY_TEXT },
-    { title: '原因', width: 240, render: (_, row) => <span title={row.reason ?? undefined}>{fileResultReason(row.reason)}</span> },
-    { title: '文件大小', width: 125, render: (_, row) => <FileBytes value={row.sizeExact} /> },
   ];
 
-  function apply(values: OperationFilters) {
+  function apply(values: OperationFilters, refreshSummary = false) {
     setParams(executionFilters(params, {
-      fid: values.fid, [operationStateFilterKey(exceptionsOnly)]: values.state, reason: values.reason, path: values.path,
+      fid: values.fid, [operationStateFilterKey()]: values.exceptionsOnly ? 'exceptions' : values.processingOnly ? 'processing' : values.state, reason: values.reason, path: values.path,
     }));
     setSequence((value) => value + 1);
+    if (refreshSummary && values.fid === fid && values.reason === reason && values.path === path) {
+      setSummarySequence((value) => value + 1);
+    }
   }
 
   return (
-    <div className="console-table">
-      <OperationFilterForm key={filterKey} filter={filter} apply={apply} isPoolMigration={isPoolMigration} />
+    <div className="console-table rbh-run-operations">
+      <OperationSummaryTags summary={summary} isPoolMigration={isPoolMigration} activeState={activeState}
+        onStateChange={(nextState) => apply({ ...filter, state: nextState, processingOnly: undefined, exceptionsOnly: undefined })} />
+      <OperationFilterForm id={id} key={filterKey} filter={filter} apply={apply} />
       <Fragment key={`${filterKey}/${sequence}`}>
-        <FilteredOperationResults id={id} filters={filter} refreshKey={refreshKey}
-          title={exceptionsOnly ? '原因汇总' : '文件结果汇总'} showReasons={exceptionsOnly} isPoolMigration={isPoolMigration}
-          action={exceptionsOnly && <ReportDownload id={id} filters={filter} />} />
-        <CursorResults load={load} refreshKey={refreshKey}>
+        <CursorResults load={load} refreshKey={refreshKey} total={summary.matched}
+          verifyBoundary={Boolean(activeState || reason)} totalPending={summary.pending}>
           {(rows) => <>
-            <ProTable columns={columns} rowKey="idExact" dataSource={rows} search={false}
-              toolBarRender={false} pagination={false} scroll={{ x: 1323 }}
+            <ProTable className="rbh-operation-table" columns={columns} rowKey="idExact" dataSource={rows} search={false}
+              toolBarRender={false} pagination={false} tableLayout="fixed" scroll={{ x: 1321 }}
+              onChange={(_, tableFilters) => {
+                const state = tableFilters.state?.[0];
+                const reason = tableFilters.reason?.[0];
+                const fid = tableFilters.fid?.[0];
+                apply({ ...filter, fid: typeof fid === 'string' ? fid.trim() : undefined,
+                  state: typeof state === 'string' && state !== 'processing' && state !== 'exceptions' ? state : undefined,
+                  exceptionsOnly: state === 'exceptions' ? true : undefined,
+                  processingOnly: state === 'processing' ? true : undefined, reason: typeof reason === 'string' ? reason : undefined });
+              }}
               locale={{ emptyText: <Empty className="console-empty" image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={fid || state || reason || path ? '没有符合筛选条件的操作' :
-                  exceptionsOnly ? '暂无异常操作' : '暂无逐文件操作'} /> }} />
+                description={fid || activeState || reason || path ? '没有符合筛选条件的操作' :
+                  '暂无逐文件操作'} /> }} />
             <FileResultDetail row={rows.find((row) => row.idExact === selected)} close={() => setSelected(undefined)} />
           </>}
         </CursorResults>

@@ -33,7 +33,7 @@ function PolicyLink({ id, name }: { id: string; name: string }) {
   const [params] = useSearchParams();
   const next = new URLSearchParams(params);
   next.delete('tab');
-  return <Link to={`${policyDetailsPath(id)}${next.size ? `?${next}` : ''}`}>{name}</Link>;
+  return <Tooltip title="查看详情" trigger={['hover', 'focus']}><Link to={`${policyDetailsPath(id)}${next.size ? `?${next}` : ''}`}>{name}</Link></Tooltip>;
 }
 
 type StatusFilter = 'all' | 'enabled' | 'disabled';
@@ -55,7 +55,8 @@ function LatestExecution({ run }: { run: LatestRun }) {
 function policyColumns(status: StatusFilter, fixed: 'left' | undefined, names: Record<string, string> | undefined,
   policies: TieringPolicy[], alerts: MigrationAlert[]): ProColumns<TieringPolicy>[] {
   return [
-    { title: 'ID', dataIndex: 'id', width: 48, fixed },
+    { title: 'ID', dataIndex: 'id', width: 96, fixed,
+      onCell: () => ({ style: { whiteSpace: 'nowrap' } }) },
     {
       title: '名称',
       dataIndex: 'name',
@@ -79,7 +80,7 @@ function policyColumns(status: StatusFilter, fixed: 'left' | undefined, names: R
       dataIndex: 'filesystem',
       width: 285,
       render: (_, { filesystem }) => (
-        <Link className="console-mono" to={filesystemDetailsPath(filesystem)}>{policyFilesystemLabel(names, filesystem)}</Link>
+        <Tooltip title="查看详情" trigger={['hover', 'focus']}><Link className="console-mono" to={filesystemDetailsPath(filesystem)}>{policyFilesystemLabel(names, filesystem)}</Link></Tooltip>
       ),
     },
     {
@@ -246,6 +247,8 @@ export default function Policies() {
   };
 
   const policyId = params.get('policy');
+  // 列表按策略 ID 匹配当前修订，历史名称和版本只属于详情抽屉。
+  const policyLabel = policyId ? `策略：${allRows.find(row => String(row.id) === policyId)?.name ?? policyId}` : undefined;
   const requestedStatus = params.get('enabled');
   const statusFilter: StatusFilter = requestedStatus === 'enabled' || requestedStatus === 'disabled' ? requestedStatus : 'all';
   const statusLabel = statusFilter === 'all' ? undefined : enabledLabels[statusFilter];
@@ -306,14 +309,21 @@ export default function Policies() {
     <Flex className="rbh-policies-leading" align="center" gap={8} wrap>
       <Button type="primary" href={`#/policies/new${wizardQuery}`}>新建策略</Button>
       {filesystem && <Tag closable onClose={() => dropParam('filesystem')}>文件系统 {filesystem}</Tag>}
-      {policyId && <Tag closable onClose={() => dropParam('policy')}>策略 ID {policyId}</Tag>}
     </Flex>
   );
 
   // 右组合并成单个可换行节点：运行状态 → 搜索 → 查询（刷新按钮已随上游删除，刷新改由 SSE 驱动）。
   const toolbarRight = (
     <Flex key="tools" className="rbh-policies-tools" align="center" gap={8} wrap>
-      {statusLabel && <ToolbarFilterTags><StatisticFilterTag label={statusLabel} onClear={() => dropParam('enabled')} /></ToolbarFilterTags>}
+      {(statusLabel || policyLabel) && <ToolbarFilterTags>
+        {statusLabel && <StatisticFilterTag label={statusLabel} onClear={() => dropParam('enabled')} />}
+        {policyLabel && <StatisticFilterTag label={policyLabel}
+          onClear={() => {
+            const next = new URLSearchParams(params);
+            for (const key of ['policy', 'policyRevision', 'policyLabel']) next.delete(key);
+            setParams(next); setPage(1);
+          }} />}
+      </ToolbarFilterTags>}
       <Select
         aria-label="当前或最近运行状态"
         style={{ minWidth: 180 }}

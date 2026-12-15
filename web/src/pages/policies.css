@@ -23,7 +23,7 @@
 .rbh-policy-revision-select.ant-select { font-size: inherit; }
 .rbh-policy-version-icon { width: 14px; height: 14px; flex-shrink: 0; color: rgba(0, 0, 0, 0.45); }
 .rbh-policy-revision-select.ant-select.ant-select-single .ant-select-selector { padding-inline: 0; }
-.rbh-policy-revision-toggle { display: inline-flex; align-items: center; padding: 0; border: 0; background: transparent; color: var(--rbh-color-primary); cursor: pointer; font: inherit; font-size: 14px; line-height: 22px; white-space: nowrap; }
+.rbh-policy-revision-toggle { display: inline-flex; align-items: center; margin-left: 16px; padding: 0; border: 0; background: transparent; color: var(--rbh-color-primary); cursor: pointer; font: inherit; font-size: 14px; line-height: 22px; white-space: nowrap; }
 .rbh-policy-revision-toggle:focus-visible { outline: 2px solid var(--rbh-color-primary); outline-offset: 1px; }
 
 /* 策略详情：仅作用于本抽屉，运行概览与配置独立分组。 */

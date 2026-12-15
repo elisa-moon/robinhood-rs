@@ -1,51 +1,69 @@
 import { LeftOutlined, ReloadOutlined, RightOutlined } from '@ant-design/icons';
-import { Alert, Button, Flex, Spin, Typography } from 'antd';
-import { useCallback, useState, type ReactNode } from 'react';
+import { Alert, Button, Flex, Pagination, Spin } from 'antd';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { CursorPage } from '@/services/executions';
 import { useInventory } from '@/services/useInventory';
 
 export default function CursorResults<T>({
-  load, refreshable = false, refreshKey, resetKey, children,
+  load, total, refreshable = false, refreshKey, verifyBoundary, totalPending, children,
 }: {
   load: (cursor: string | undefined, signal: AbortSignal) => Promise<CursorPage<T>>;
+  total?: number;
   refreshable?: boolean;
   /** 当前页补偿刷新：每次变化都重读当前游标页，保留游标栈与页码。 */
   refreshKey?: number;
-  /** 显式查询/工具栏刷新：每次变化都清空游标栈并回到第 1 页。 */
-  resetKey?: number;
+  /** 状态和原因可能变化，轮询时校验当前页的起始边界。 */
+  verifyBoundary?: boolean;
+  totalPending?: boolean;
   children: (rows: T[]) => ReactNode;
 }) {
-  const [cursors, setCursors] = useState<string[]>([]);
-  const [epoch, setEpoch] = useState(resetKey ?? 0);
-  const currentReset = resetKey ?? 0;
-  // 显式刷新回第 1 页：在渲染期同步游标，并让 epoch 参与 read 的身份，
-  // 使「回第 1 页」只落成一次首页请求（不先按旧游标发一次再中止）。
-  if (currentReset !== epoch) {
-    setEpoch(currentReset);
-    setCursors([]);
-  }
-  const cursor = cursors.at(-1);
+  // 只保存翻页边界，不缓存文件数据。首页无需游标，后续页使用服务端给出的精确 ID。
+  const [pages, setPages] = useState<{ cursor?: string; offset: number; version?: number }[]>([{ offset: 0 }]);
+  const [current, setCurrent] = useState(1);
+  const { cursor, offset, version } = pages[current - 1];
   const read = useCallback(async (signal: AbortSignal) => ({
-    cursor,
-    page: await load(cursor, signal),
-  }), [cursor, epoch, load]);
-  const coalesced = refreshKey !== undefined || resetKey !== undefined;
-  const { state, refresh } = useInventory(read, read, {
+    cursor, page: await load(cursor, signal),
+  }), [cursor, load]);
+  const coalesced = refreshKey !== undefined;
+  const { state, refresh, refreshing } = useInventory(read, read, {
     keepPrevious: coalesced,
     queueRefresh: coalesced,
-    // 回第 1 页已由 epoch 驱动 read 变化，再叠加 resetKey 会多发一次旧游标请求。
     refreshKey: refreshKey ?? 0,
   });
   const pageMatched = state.status === 'ready' && state.data.cursor === cursor;
   const loading = state.status === 'loading' || (state.status === 'ready' && !pageMatched);
-  const next = pageMatched ? state.data.page.nextCursor : null;
+  const page = pageMatched ? state.data.page : undefined;
+  const next = page?.nextCursor;
+  const length = page?.items.length ?? 0;
+  const end = offset + length;
+  // 状态和原因可能变化。轮询后不能通过 afterId 验证前面所有页的匹配数，
+  // 中间页只展示页码，末页可用总数核对边界。无须额外读取旧游标页。
+  const staleOffset = verifyBoundary && current > 1 && version !== refreshKey;
+  // useInventory 在 effect 中开始刷新，首帧的 refreshing 仍属于上一次请求。
+  const [requestedVersion, setRequestedVersion] = useState(refreshKey);
+  useEffect(() => setRequestedVersion(refreshKey), [refreshKey]);
+  const waitingForPair = requestedVersion !== refreshKey || refreshing || totalPending || (pageMatched && Boolean(state.refreshError));
+  const inconsistent = total != null && (next == null ? end !== total : end >= total);
+  if (page && current > 1 && !waitingForPair && (!length || (staleOffset && inconsistent))) {
+    setPages([{ offset: 0 }]);
+    setCurrent(1);
+  }
+  // 接口只支持 afterId。可直达已取得游标的页，不为生成页码遍历全表。
+  // 刷新后当前页的边界变动时，后续页的旧游标不再有效。
+  const known = !page || (next != null && pages[current]?.cursor === next && pages[current].offset === end
+    && (!verifyBoundary || pages[current].version === refreshKey));
+  const reachable = known ? pages.length : current + (next != null ? 1 : 0);
+  const count = total ?? (current === 1 && page && next == null ? length : undefined);
+  const disabled = loading || refreshing;
 
-  function goToPage(value: string[]) {
-    if (value.length === cursors.length && value.at(-1) === cursor) {
-      refresh();
-    } else {
-      setCursors(value);
+  function goToPage(target: number) {
+    if (disabled || target < 1 || target > reachable || target === current) return;
+    if (!known) {
+      const updated = pages.slice(0, current);
+      if (next != null) updated.push({ cursor: next, offset: end, version: current === 1 ? refreshKey : version });
+      setPages(updated);
     }
+    setCurrent(target);
   }
 
   return (
@@ -53,19 +71,27 @@ export default function CursorResults<T>({
       {loading && <div className="console-loading" role="status"><Spin /> <span>正在读取</span></div>}
       {state.status === 'error' && <Alert type="error" showIcon message="读取失败" description={state.message}
         action={<Button onClick={refresh}>重试</Button>} />}
+      {pageMatched && state.refreshError && <Alert type="warning" showIcon
+        message="刷新文件记录失败" description={state.refreshError}
+        action={<Button onClick={refresh} loading={refreshing}>重试</Button>} />}
       {pageMatched && children(state.data.page.items)}
       <Flex className="console-pagination" gap={8} align="center" wrap>
         {refreshable && (
-          <Button type="text" icon={<ReloadOutlined aria-hidden />} loading={loading} onClick={() => goToPage([])}>
+            <Button type="text" icon={<ReloadOutlined aria-hidden />} loading={disabled}
+              onClick={() => current === 1 ? refresh() : goToPage(1)}>
             刷新列表
           </Button>
         )}
-        <Typography.Text type="secondary">第 {cursors.length + 1} 页</Typography.Text>
-        <Button type="text" icon={<LeftOutlined aria-hidden />} disabled={!cursors.length || loading}
-          onClick={() => goToPage(cursors.slice(0, -1))}>上一页</Button>
-        {/* 下一页在「没有下一页」与「当前页仍在加载」时都禁用：SSE 刷新期间不能拿旧游标翻页。 */}
-        <Button type="text" icon={<RightOutlined aria-hidden />} iconPosition="end" disabled={next === null || loading}
-          onClick={() => { if (next !== null && !loading) goToPage([...cursors, next]); }}>下一页</Button>
+        <Pagination current={current} pageSize={1} total={reachable} showSizeChanger={false} disabled={disabled}
+          showTotal={() => loading ? null : !page ? '当前页未读取成功，总数待确认'
+            : waitingForPair || inconsistent ? `第 ${current} 页`
+            : staleOffset && (next != null || count == null) ? `第 ${current} 页/总共 ${count ?? '–'} 条`
+            : `第 ${length ? offset + 1 : 0}-${length ? end : 0} 条/总共 ${count ?? '–'} 条`}
+          onChange={goToPage} itemRender={(_, type, element) => type === 'prev' || type === 'next'
+            ? <span><button type="button" className="ant-pagination-item-link" aria-label={type === 'prev' ? '上一页' : '下一页'}
+              disabled={disabled || (type === 'prev' ? current <= 1 : current >= reachable)}>
+              {type === 'prev' ? <LeftOutlined /> : <RightOutlined />}
+            </button></span> : element} />
       </Flex>
     </>
   );

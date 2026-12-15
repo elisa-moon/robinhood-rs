@@ -1,5 +1,5 @@
 import { EMPTY_TEXT } from '@/components/utils/symbols';
-import { Card, Col, Descriptions, Row, Statistic, Table, Typography } from 'antd';
+import { Card, Col, Descriptions, Row, Statistic, Table, Tooltip, Typography } from 'antd';
 import type { DirectoryScopeSummary, PolicyPreview, ReadHeatPreview } from '@/services/policyPreview';
 import { formatCapacityBytes } from './CapacityBar';
 import { FileBytes } from './ExecutionStatus';
@@ -30,9 +30,36 @@ function reasonItems(reasons: Record<string, number>) {
   }));
 }
 
-export function DirectoryScopeResults({ scope }: { scope: DirectoryScopeSummary }) {
+export function DirectoryScopeResults({ scope, compact = false, rowLayout = false }: { scope: DirectoryScopeSummary; compact?: boolean; rowLayout?: boolean }) {
   const excluded = reasonItems(scope.excludedByReason);
   const deferred = reasonItems(scope.deferredByReason);
+  if (rowLayout) {
+    const rows = [
+      ...(excluded.length ? excluded.map(item => ({ ...item, key: `excluded-${item.key}` }))
+        : [{ key: 'excluded-none', label: '已确认不符合目录范围（合计）', children: 0 }]),
+      ...(deferred.length ? deferred.map(item => ({ ...item, key: `deferred-${item.key}` }))
+        : [{ key: 'deferred-none', label: '暂无法确认是否符合目录范围（合计）', children: 0 }]),
+    ];
+    return <dl className="rbh-overview-scope-rows">{rows.map(({ key, label, children }) =>
+      <div key={key}><dt>{label}</dt><dd>{children.toLocaleString('zh-CN')}</dd></div>)}
+    </dl>;
+  }
+  if (compact) {
+    const groups = [
+      { label: '已确认文件数', counts: scope.excludedByReason, reasons: excluded },
+      { label: '待确认文件数', counts: scope.deferredByReason, reasons: deferred },
+    ];
+    return <dl className="rbh-run-preview-metrics">
+      {groups.map(({ label, counts, reasons }) => <div key={label}>
+        <dt>{label}</dt>
+        <dd>{Object.values(counts).reduce((sum, count) => sum + count, 0).toLocaleString('zh-CN')} <small className="rbh-run-scope-unit">个</small>
+        </dd>
+        {reasons.length > 0 && <dd className="rbh-run-preview-reasons"><ul>
+          {reasons.map(({ key, label: reason, children }) => <li key={key}>{reason}：{children} 个</li>)}
+        </ul></dd>}
+      </div>)}
+    </dl>;
+  }
   return (
     <Row gutter={[24, 12]}>
       <Col xs={24} lg={12}>

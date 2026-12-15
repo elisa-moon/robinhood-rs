@@ -94,7 +94,7 @@ export default function Runs() {
         ['已结束', stats?.ended ?? EMPTY_TEXT, 'completed'],
         ['有失败、跳过或待确认', stats?.exceptionRuns ?? EMPTY_TEXT, 'warning'],
       ]} />
-      <RunHistoryTable policyId={policyId} variant="plain" refreshKey={pageRefreshKey} resetKey={queryRefreshKey}
+      <RunHistoryTable onControlled={compensate} variant="plain" refreshKey={pageRefreshKey} resetKey={queryRefreshKey}
         refresh={refreshAll} />
       {id && <RunDetailDrawer id={id} onClose={closeRun} />}
     </InventoryPage>
