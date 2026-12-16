@@ -57,6 +57,7 @@ const runningLabels: Record<string, string> = {
   migration_reconciliation_pending: '正在确认迁移结果',
   migration_preflight_pending: '正在检查文件',
   filesystem_hsm_outstanding_limit: '等待其他 Lustre 操作完成',
+  native_hsm_actuator_busy: '等待 Lustre 提交名额',
   native_hsm_reconciliation_pending: '正在确认文件结果',
 };
 

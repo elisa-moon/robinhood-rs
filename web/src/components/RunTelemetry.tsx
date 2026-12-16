@@ -82,11 +82,16 @@ export default function RunTelemetry({ run, refreshKey, compact = false, childre
                 <div className="rbh-run-speed-grid" aria-hidden>
                   {ticks.map((_, index) => <span key={index} style={{ top: `${100 * index / (ticks.length - 1)}%` }} />)}
                 </div>
-                <Flex align="end" gap={4} className="rbh-run-chart" role="img" aria-label={speedLabel}>
-                  {samples.map(({ minute, mibPerSecond, bytes }) => <div key={minute}
-                    title={`${executionTime(minute * 60_000)} · ${mibPerSecond.toFixed(2)} MiB/s · ${logicalBytes(bytes)}`}
-                    style={{ height: `${100 * mibPerSecond / axisMax}%` }}
-                  />)}
+                <Flex align="end" gap={4} className="rbh-run-chart" role="group" aria-label={speedLabel}>
+                  {samples.map(({ minute, mibPerSecond, bytes }) => {
+                    if (mibPerSecond === 0) return <div key={minute} aria-hidden style={{ visibility: 'hidden' }} />;
+                    const speed = mibPerSecond < 0.01 ? '< 0.01' : mibPerSecond.toFixed(2);
+                    const label = `${executionTime(minute * 60_000)} · ${speed} MiB/s · ${logicalBytes(bytes)}`;
+                    return <Tooltip key={minute} title={label} trigger={['hover', 'focus']}>
+                      <div role="img" tabIndex={0} aria-label={label}
+                        style={{ height: `${100 * mibPerSecond / axisMax}%`, minHeight: 4 }} />
+                    </Tooltip>;
+                  })}
                 </Flex>
               </div>
             </div>

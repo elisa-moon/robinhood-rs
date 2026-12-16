@@ -5,7 +5,7 @@ import { ExecutionStatus, exceptionStates, FileBytes, logicalBytes, operationSta
 import { formatCapacityBytes } from '@/components/CapacityBar';
 import { DirectoryScopeResults } from '@/components/PolicyPreviewResult';
 import {
-  runReportUrl, summarizeOperations, type OperationFilters, type OperationResults, type RunDetail,
+  runReportUrl, summarizeOperations, type OperationFilters, type OperationResults, type OperationSummary, type RunDetail,
 } from '@/services/executions';
 import { useInventory } from '@/services/useInventory';
 
@@ -83,10 +83,13 @@ export function useOperationSummary({
   metricsAvailable: boolean;
   activeState?: string;
 }) {
+  // 切换状态（包括浏览器前进和后退）时重读统计，查询仍包含所有状态。
   const load = useCallback((signal: AbortSignal) => metricsAvailable
     ? summarizeOperations(id, filters, signal)
-    : Promise.resolve(undefined), [id, filters, metricsAvailable]);
-  const { state, refresh, refreshing } = useInventory(load, load, { refreshKey, keepPrevious: true });
+    : Promise.resolve(undefined), [id, filters, metricsAvailable, activeState]);
+  const { state, refresh, refreshing } = useInventory(load, load, {
+    refreshKey, keepPrevious: true, queueRefresh: true,
+  });
   const results = state.status === 'ready' ? state.data : undefined;
   const counts = results?.byState;
   const matched = results && (activeState === 'processing' ? pendingFileCounts(counts).processing
@@ -175,6 +178,27 @@ export function ReportDownload({ id, filters }: { id: string; filters: Operation
   );
 }
 
+export function OperationReasonsTable({ reasons, isPoolMigration, state }: {
+  reasons: OperationSummary['byReason'];
+  isPoolMigration?: boolean;
+  state?: string;
+}) {
+  const rows = state ? reasons.flatMap(({ reason, byState }) => {
+    const count = byState[state];
+    return count ? [{ reason, count, byState: { [state]: count } }] : [];
+  }) : reasons;
+  return <Table size="small" rowKey={({ reason }) => JSON.stringify(reason)} dataSource={rows}
+    pagination={false} locale={{ emptyText: '暂无符合筛选条件的异常原因' }}
+    columns={[
+      { title: '原因', dataIndex: 'reason', render: (reason: string | null) => (
+        <span title={reason ?? undefined}>{fileResultReason(reason)}</span>
+      ) },
+      { title: '状态分布', dataIndex: 'byState', render: (counts) => <OperationStateCounts counts={counts} isPoolMigration={isPoolMigration} /> },
+      { title: '操作数', dataIndex: 'count', width: 110, render: (count) => count.toLocaleString('zh-CN') },
+    ]}
+  />;
+}
+
 export function FilteredOperationResults({
   id, filters, refreshKey, title, action, scope, showReasons, isPoolMigration,
 }: {
@@ -200,20 +224,7 @@ export function FilteredOperationResults({
       {scope && <Typography.Paragraph type="secondary">{scope}</Typography.Paragraph>}
       <OperationTotals results={data} isPoolMigration={isPoolMigration} />
       <OperationStateCounts counts={data.byState} isPoolMigration={isPoolMigration} />
-      {showReasons && <Table
-        size="small"
-        rowKey={({ reason }) => JSON.stringify(reason)}
-        dataSource={data.byReason}
-        pagination={false}
-        locale={{ emptyText: '暂无符合筛选条件的异常原因' }}
-        columns={[
-          { title: '原因', dataIndex: 'reason', render: (reason: string | null) => (
-            <span title={reason ?? undefined}>{fileResultReason(reason)}</span>
-          ) },
-          { title: '状态分布', dataIndex: 'byState', render: (counts) => <OperationStateCounts counts={counts} isPoolMigration={isPoolMigration} /> },
-          { title: '操作数', dataIndex: 'count', width: 110, render: (count) => count.toLocaleString('zh-CN') },
-        ]}
-      />}
+      {showReasons && <OperationReasonsTable reasons={data.byReason ?? []} isPoolMigration={isPoolMigration} />}
     </Card>
   );
 }

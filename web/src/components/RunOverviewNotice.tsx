@@ -83,8 +83,12 @@ function overviewMessage(run: RunDetail, reason?: RunReason) {
 export function getRunOverviewNotice(run: RunDetail) {
   if (run.state === 'finished') return;
   const reason = getRunReason(run);
-  const message = overviewMessage(run, reason);
-  return message ? { message, tone: reason?.tone ?? 'info' } : undefined;
+  const message = overviewMessage(run, reason?.code ? reason : undefined);
+  if (!message) return;
+  return {
+    message: reason && !reason.code ? `${message} 原因：${reason.text}` : message,
+    tone: reason?.tone ?? 'info',
+  };
 }
 
 export default function RunOverviewNotice({ run }: { run: RunDetail }) {

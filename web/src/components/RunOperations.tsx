@@ -1,15 +1,15 @@
 import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { useSearchParams } from '@umijs/max';
-import { Alert, Button, Descriptions, Drawer, Empty, Flex, Grid, Input, Tooltip, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, Drawer, Empty, Flex, Grid, Input, Tooltip, Typography } from 'antd';
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import CursorResults from '@/components/CursorResults';
 import StatisticFilterTag, { ToolbarFilterTags } from '@/components/StatisticFilterTag';
-import { ExecutionStatus, executionTime, exceptionStates, FileBytes, logicalBytes, operationStateLabel, operationStateOptions } from '@/components/ExecutionStatus';
-import { fileResultReason, OperationSummaryTags, ReportDownload, useOperationSummary } from '@/components/RunResults';
+import { ExecutionStatus, executionTime, exceptionStates, FileBytes, hasReachedMigration, logicalBytes, operationStateLabel, operationStateOptions } from '@/components/ExecutionStatus';
+import { fileResultReason, OperationReasonsTable, OperationSummaryTags, ReportDownload, RunDirectoryScope, useOperationSummary } from '@/components/RunResults';
 import { poolMigration } from '@/domain/tieringPolicy';
 import {
-  executionFilters, listOperations, operationFilters, operationStateFilterKey, type FileOperation, type OperationFilters,
+  executionFilters, listOperations, operationFilters, operationStateFilterKey, type FileOperation, type OperationFilters, type RunDetail,
 } from '@/services/executions';
 
 const troubleshooting: Record<string, string> = {
@@ -96,14 +96,14 @@ function OperationFilterForm({ id, filter, apply }: {
   id: string;
   filter: OperationFilters; apply: (filter: OperationFilters, refreshSummary?: boolean) => void;
 }) {
-  const [values, setValues] = useState(filter);
-  const hasFilter = ({ state, processingOnly, reason, fid, path, exceptionsOnly }: OperationFilters) => Boolean(state || exceptionsOnly || processingOnly || reason || fid || path);
+  const [pathDraft, setPathDraft] = useState(filter.path ?? '');
+  const hasFilter = Boolean(filter.state || filter.exceptionsOnly || filter.processingOnly || filter.reason || filter.fid || filter.path);
   const exportExceptions = filter.state ? exceptionStates.includes(filter.state)
     : !filter.processingOnly && (filter.exceptionsOnly || filter.fid || filter.reason || filter.path);
   return (
     <form className="console-controls rbh-operation-filters" onSubmit={(event) => {
       event.preventDefault();
-      apply(values, true);
+      apply({ ...filter, path: pathDraft || undefined }, true);
     }}>
       {(filter.reason || filter.fid || filter.exceptionsOnly) && <ToolbarFilterTags>
         {filter.exceptionsOnly && <StatisticFilterTag label="异常文件" onClear={() => apply({ ...filter, exceptionsOnly: undefined })} />}
@@ -114,22 +114,21 @@ function OperationFilterForm({ id, filter, apply }: {
           content={<span className="rbh-operation-filter-label" title={filter.fid}>FID：{filter.fid}</span>}
           onClear={() => apply({ ...filter, fid: undefined })} />}
       </ToolbarFilterTags>}
-      <Input aria-label="路径包含" placeholder="路径包含" value={values.path ?? ''} maxLength={4096}
-          onChange={(event) => setValues({ ...values, path: event.target.value })} />
+      <Input aria-label="路径包含" placeholder="路径包含" value={pathDraft} maxLength={4096}
+        onChange={(event) => setPathDraft(event.target.value)} />
       <Flex gap={8} align="center" wrap className="rbh-operation-filter-actions">
         <Button type="primary" htmlType="submit">查询</Button>
-        <Button disabled={!hasFilter(filter) && !hasFilter(values)}
-          onClick={() => { setValues({}); apply({}); }}>重置筛选</Button>
-        {hasFilter(filter) && !filter.exceptionsOnly && <ReportDownload id={id} filters={filter} />}
+        <Button disabled={!hasFilter && !pathDraft}
+          onClick={() => { setPathDraft(''); apply({}); }}>重置筛选</Button>
+        {hasFilter && !filter.exceptionsOnly && <ReportDownload id={id} filters={filter} />}
         {exportExceptions && <ReportDownload id={id} filters={{ ...filter, exceptionsOnly: true }} />}
       </Flex>
     </form>
   );
 }
 
-export default function RunOperations({ id, refreshKey, isPoolMigration, metricsAvailable = true }: {
-  id: string; refreshKey: number; isPoolMigration?: boolean; metricsAvailable?: boolean;
-}) {
+export default function RunOperations({ run, refreshKey }: { run: RunDetail; refreshKey: number }) {
+  const { idExact: id, isPoolMigration } = run;
   const [params, setParams] = useSearchParams();
   const [sequence, setSequence] = useState(0);
   const [summarySequence, setSummarySequence] = useState(0);
@@ -139,10 +138,11 @@ export default function RunOperations({ id, refreshKey, isPoolMigration, metrics
   const filter = useMemo(() => operationFilters(params), [params]);
   const { fid, state, processingOnly, exceptionsOnly, reason, path } = filter;
   const activeState = exceptionsOnly ? 'exceptions' : processingOnly ? 'processing' : state;
+  const showExceptionDetails = exceptionsOnly || (state !== undefined && exceptionStates.includes(state));
   // 标签保留所有状态的计数；路径、FID 和原因条件仍作用于统计。
   const summaryScope = useMemo(() => ({ fid, reason, path }), [fid, reason, path]);
   const summary = useOperationSummary({
-    id, filters: summaryScope, refreshKey: refreshKey + summarySequence, metricsAvailable, activeState,
+    id, filters: summaryScope, refreshKey: refreshKey + summarySequence, metricsAvailable: hasReachedMigration(run), activeState,
   });
   const load = useCallback(async (cursor: string | undefined, signal: AbortSignal) => {
     let items: FileOperation[] | undefined;
@@ -211,7 +211,13 @@ export default function RunOperations({ id, refreshKey, isPoolMigration, metrics
     <div className="console-table rbh-run-operations">
       <OperationSummaryTags summary={summary} isPoolMigration={isPoolMigration} activeState={activeState}
         onStateChange={(nextState) => apply({ ...filter, state: nextState, processingOnly: undefined, exceptionsOnly: undefined })} />
-      <OperationFilterForm id={id} key={filterKey} filter={filter} apply={apply} />
+      <OperationFilterForm id={id} key={path ?? ''} filter={filter} apply={apply} />
+      {showExceptionDetails && <Flex vertical gap={16}>
+        <RunDirectoryScope run={run} />
+        {summary.state.status === 'ready' && <Card size="small" title="原因汇总">
+          <OperationReasonsTable reasons={summary.state.data?.byReason ?? []} isPoolMigration={isPoolMigration} state={state} />
+        </Card>}
+      </Flex>}
       <Fragment key={`${filterKey}/${sequence}`}>
         <CursorResults load={load} refreshKey={refreshKey} total={summary.matched}
           verifyBoundary={Boolean(activeState || reason)} totalPending={summary.pending}>

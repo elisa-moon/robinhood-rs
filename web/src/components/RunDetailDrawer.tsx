@@ -1,15 +1,18 @@
 import RevisionIcon from '@/components/RevisionIcon';
-import { UnorderedListOutlined } from '@ant-design/icons';
+import { RedoOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from '@umijs/max';
-import { Alert, Button, Flex, Spin } from 'antd';
+import { Alert, Button, Checkbox, Flex, Spin } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ExecutionModeTag, ExecutionStatus, executionTime, hasReachedMigration, isActiveRun, exceptionStates, operationStateLabel } from '@/components/ExecutionStatus';
+import { ExecutionModeTag, ExecutionStatus, executionTime, isActiveRun, exceptionStates, operationStateLabel } from '@/components/ExecutionStatus';
+import PolicyJson from '@/components/PolicyJson';
 import RightDrawerDetail from '@/components/RightDrawerDetail';
+import RunControls from '@/components/RunControls';
 import RunOperations from '@/components/RunOperations';
 import ExecutionTriggerLabel from '@/components/ExecutionTriggerLabel';
 import RunOverview from '@/components/RunOverview';
 import { FilteredOperationResults, ReportDownload, RunDirectoryScope } from '@/components/RunResults';
 import { executionFilters, getRun, operationFilters, operationStateFilterKey, runHistoryPath, type RunDetail } from '@/services/executions';
+import { policyDetailsPath } from '@/services/policies';
 import { useInventory } from '@/services/useInventory';
 import '@/pages/run-details.css';
 
@@ -35,6 +38,7 @@ function RunReport({ run, params, refreshKey }: { run: RunDetail; params: URLSea
           action={<ReportDownload id={run.idExact} filters={filters} />} />;
       })}
       <RunDirectoryScope run={run} />
+      <PolicyJson id={run.policyIdExact} revision={run.revisionExact} />
     </Flex>
   );
 }
@@ -48,6 +52,7 @@ function RunReport({ run, params, refreshKey }: { run: RunDetail; params: URLSea
 export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const [params, setParams] = useSearchParams();
   const [refreshKey, setRefreshKey] = useState(0);
+  const [autoRefresh, setAutoRefresh] = useState(true);
   const selectedTab = params.get('tab');
   const tab = selectedTab === 'operations' || selectedTab === 'exceptions' ? 'operations' : 'overview';
   useEffect(() => {
@@ -64,7 +69,7 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
     [operationStateFilterKey(value === 'exceptions' ? true : undefined)]: state,
   }));
   const load = useCallback((signal: AbortSignal) => getRun(id, signal), [id]);
-  const { state, refresh, refreshAsync, refreshing } = useInventory(load, load, { keepPrevious: true });
+  const { state, refreshAsync, refreshing } = useInventory(load, load, { keepPrevious: true });
   const run = state.status === 'ready' ? state.data : undefined;
   const refreshRun = useCallback(async () => {
     // 先确认执行状态，再读取文件和统计，避免最后一次轮询停在终态之前的快照。
@@ -77,7 +82,7 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
   }, [refreshAsync]);
   const updating = run && (isActiveRun(run.state) || run.hasPendingOperations);
   useEffect(() => {
-    if (!updating || refreshing) return;
+    if (!updating || !autoRefresh || refreshing) return;
     const timer = window.setTimeout(() => {
       if (document.visibilityState === 'visible') refreshRun();
       else {
@@ -89,7 +94,7 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', refreshRun);
     };
-  }, [updating, refreshing, refreshRun]);
+  }, [autoRefresh, updating, refreshing, refreshRun]);
 
   const fallback = state.status === 'error'
     ? <Alert type="error" showIcon message="读取运行失败" description={state.message}
@@ -132,6 +137,15 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
       activeKey={tab}
       onTabChange={openTab}
       destroyInactiveTabs
+      tabBarExtraContent={run && (
+        <Flex align="center" gap={8} wrap>
+          <Link to={policyDetailsPath(run.policyIdExact, run.revisionExact)}>查看策略修订</Link>
+          {updating && <Checkbox checked={autoRefresh} onChange={(event) => setAutoRefresh(event.target.checked)}>自动刷新</Checkbox>}
+          <Button type="text" size="small" icon={<RedoOutlined aria-hidden />} loading={refreshing} onClick={refreshRun}>
+            刷新运行
+          </Button>
+        </Flex>
+      )}
       banner={state.status === 'ready' && state.refreshError ? (
         <div className="rbh-details rbh-run-details">
           <Alert showIcon type="warning" message="刷新运行状态失败" description={state.refreshError} />
@@ -143,10 +157,11 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
             {selectedTab === 'report' ? <>
               <Button type="link" onClick={() => openTab('overview')}>返回总览</Button>
               <RunReport run={run} params={params} refreshKey={refreshKey} />
-            </> : <RunOverview run={run} refreshKey={refreshKey} onOpenTab={openRunOperations} />}
+            </> : <RunOverview run={run} refreshKey={refreshKey} onOpenTab={openRunOperations}
+              controls={isActiveRun(run.state) ? <RunControls key={run.idExact} run={run} refresh={refreshRun} /> : undefined} />}
           </div> : fallback },
         { key: 'operations', label: run?.isPoolMigration === false ? '操作记录' : '迁移记录', children: run && selectedTab !== 'exceptions'
-          ? <div className="rbh-details rbh-run-details"><RunOperations id={id} refreshKey={refreshKey} isPoolMigration={run.isPoolMigration} metricsAvailable={hasReachedMigration(run)} /></div> : fallback },
+          ? <div className="rbh-details rbh-run-details"><RunOperations run={run} refreshKey={refreshKey} /></div> : fallback },
       ]}
     />
   );

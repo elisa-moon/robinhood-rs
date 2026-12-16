@@ -28,7 +28,7 @@ const RUN_HISTORY_FIELDS: &str = "CAST(r.id AS CHAR) AS id_exact, CAST(r.policy_
         ) = 'lustre.pool_migrate'
     ) AS is_pool_migration,
         CAST(r.estimated_bytes AS CHAR) AS estimated_bytes_exact,
-        CASE WHEN r.state = 'queued' THEN r.created_at
+        CASE WHEN r.state = 'queued' THEN IF(r.reason = 'resumed_by_operator', r.updated_at, r.created_at)
              WHEN r.state = 'previewed' THEN r.started_at
              WHEN r.state IN ('paused','finished','deferred','cancelled') THEN r.updated_at
         END AS state_event_at";

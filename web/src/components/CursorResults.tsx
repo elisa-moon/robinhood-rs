@@ -44,7 +44,7 @@ export default function CursorResults<T>({
   useEffect(() => setRequestedVersion(refreshKey), [refreshKey]);
   const waitingForPair = requestedVersion !== refreshKey || refreshing || totalPending || (pageMatched && Boolean(state.refreshError));
   const inconsistent = total != null && (next == null ? end !== total : end >= total);
-  if (page && current > 1 && !waitingForPair && (!length || (staleOffset && inconsistent))) {
+  if (page && current > 1 && (!length || (!waitingForPair && staleOffset && inconsistent))) {
     setPages([{ offset: 0 }]);
     setCurrent(1);
   }
@@ -54,13 +54,13 @@ export default function CursorResults<T>({
     && (!verifyBoundary || pages[current].version === refreshKey));
   const reachable = known ? pages.length : current + (next != null ? 1 : 0);
   const count = total ?? (current === 1 && page && next == null ? length : undefined);
-  const disabled = loading || refreshing;
-
   function goToPage(target: number) {
-    if (disabled || target < 1 || target > reachable || target === current) return;
+    if (loading || target < 1 || target > reachable || target === current) return;
     if (!known) {
       const updated = pages.slice(0, current);
-      if (next != null) updated.push({ cursor: next, offset: end, version: current === 1 ? refreshKey : version });
+      // 后台刷新时仍可用已读游标翻页。旧游标的偏移量不能视为本轮已校验。
+      const nextVersion = current === 1 && !waitingForPair ? refreshKey : version;
+      if (next != null) updated.push({ cursor: next, offset: end, version: nextVersion });
       setPages(updated);
     }
     setCurrent(target);
@@ -77,19 +77,19 @@ export default function CursorResults<T>({
       {pageMatched && children(state.data.page.items)}
       <Flex className="console-pagination" gap={8} align="center" wrap>
         {refreshable && (
-            <Button type="text" icon={<ReloadOutlined aria-hidden />} loading={disabled}
+            <Button type="text" icon={<ReloadOutlined aria-hidden />} loading={loading || refreshing}
               onClick={() => current === 1 ? refresh() : goToPage(1)}>
             刷新列表
           </Button>
         )}
-        <Pagination current={current} pageSize={1} total={reachable} showSizeChanger={false} disabled={disabled}
+        <Pagination current={current} pageSize={1} total={reachable} showSizeChanger={false} disabled={loading}
           showTotal={() => loading ? null : !page ? '当前页未读取成功，总数待确认'
             : waitingForPair || inconsistent ? `第 ${current} 页`
             : staleOffset && (next != null || count == null) ? `第 ${current} 页/总共 ${count ?? '–'} 条`
             : `第 ${length ? offset + 1 : 0}-${length ? end : 0} 条/总共 ${count ?? '–'} 条`}
           onChange={goToPage} itemRender={(_, type, element) => type === 'prev' || type === 'next'
             ? <span><button type="button" className="ant-pagination-item-link" aria-label={type === 'prev' ? '上一页' : '下一页'}
-              disabled={disabled || (type === 'prev' ? current <= 1 : current >= reachable)}>
+              disabled={loading || (type === 'prev' ? current <= 1 : current >= reachable)}>
               {type === 'prev' ? <LeftOutlined /> : <RightOutlined />}
             </button></span> : element} />
       </Flex>

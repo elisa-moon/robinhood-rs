@@ -97,8 +97,7 @@ function CapacityResults({ run, reachedMigration, controls, onOpenTab }: Migrati
   </Card>;
 }
 
-/** Mirrors the existing preview-only branch so the drawer can place its status without changing visibility. */
-export function usesPreviewOverview(run: RunDetail) {
+function usesPreviewOverview(run: RunDetail) {
   const hasEvaluationOrEnded = run.candidateCount != null || !isActiveRun(run.state);
   const showFileProcessing = (run.activationMode === 'enforced' && hasEvaluationOrEnded)
     || (run.operationResults?.matchedCount ?? 0) > 0;
@@ -111,12 +110,11 @@ export default function RunOverview({ run, refreshKey, controls, onOpenTab }: {
   controls?: ReactNode;
   onOpenTab: (tab: 'operations' | 'exceptions', state?: string) => void;
 }) {
+  if (usesPreviewOverview(run)) {
+    return <RunPreviewOverview run={run} refreshKey={refreshKey} controls={controls} />;
+  }
   const reachedMigration = hasReachedMigration(run);
   const showMigrationResults = run.activationMode !== 'preview' && run.state !== 'previewed';
-  if (usesPreviewOverview(run)) {
-    return <RunPreviewOverview run={run} refreshKey={refreshKey} controls={controls}
-      migrationResults={showMigrationResults ? <CapacityResults run={run} reachedMigration={reachedMigration} onOpenTab={onOpenTab} /> : undefined} />;
-  }
   // 按执行状态区分进度和结果。暂停可恢复，终止后也可能还要确认部分文件的结果。
   const showReport = run.activationMode === 'enforced'
     && ['finished', 'deferred', 'cancelled'].includes(run.state);

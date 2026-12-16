@@ -480,10 +480,16 @@ separate governance resources or per-run approval.
   summed from completed operations. `estimatedBytesExact` is the candidate
   estimate. `directoryScope`, when present, contains the directory exclusion
   and deferral counts from the initial candidate evaluation.
+- Run list and detail responses include `triggerSource` (`manual` or
+  `scheduled`) and the current state's event timestamp, `stateEventAt`.
+  It records queue entry, requeue after resume, evaluation completion for
+  preview runs, or the transition to paused, finished, deferred, or cancelled.
+  It is null while the run is running.
 - `GET /api/runs/{id}/operations` lists recorded operations oldest first.
-  Filter by `state`, `reason` (a literal substring), or full Lustre
-  `fid`. Use `exceptionsOnly=true` for failed, deferred, and unknown
-  operations. Migration plans and observed layout evidence are separate fields.
+  Filter by `state`, `reason` or `path` (literal substrings), or full Lustre
+  `fid`. Use `processingOnly=true` for `submitting` and `submitted` operations,
+  or `exceptionsOnly=true` for `failed`, `deferred`, and `unknown` operations.
+  Migration plans and observed layout evidence are separate fields.
 - `GET /api/runs/{id}/operations/summary` applies the operation filters to the
   full run and returns totals and exception counts by recorded state and reason.
 - `GET /api/runs/{id}/reports/run` and `GET /api/runs/{id}/reports/exceptions`

@@ -1,5 +1,5 @@
 import { Link } from '@umijs/max';
-import { Flex } from 'antd';
+import { Alert, Button, Flex } from 'antd';
 import { useCallback, type ReactNode } from 'react';
 import { policyPoolPair } from '@/domain/tieringPolicy';
 import type { RunDetail } from '@/services/executions';
@@ -15,14 +15,25 @@ function RunExecutionContext({ run }: { run: RunDetail }) {
   // 迁移方向和文件系统都来自执行时的修订，不能用最新策略覆盖历史配置。
   const load = useCallback(async (signal: AbortSignal) => {
     if (!isPoolMigration) return null;
-    const policy = await getPolicy(policyId, signal, revision);
-    if (policy.idExact !== policyId || policy.revisionExact !== revision) return null;
-    return { direction: policyPoolPair(policy.definition), filesystem: policy.definition.spec.target.filesystem };
+    try {
+      const policy = await getPolicy(policyId, signal, revision);
+      if (policy.idExact !== policyId || policy.revisionExact !== revision) {
+        throw new Error('服务返回的策略修订与执行记录不符。');
+      }
+      return { direction: policyPoolPair(policy.definition), filesystem: policy.definition.spec.target.filesystem };
+    } catch (error: unknown) {
+      if ((error as { response?: { status?: number } } | null)?.response?.status === 404) return null;
+      throw error;
+    }
   }, [policyId, revision, isPoolMigration]);
-  const { state } = useInventory(load);
+  const { state, refresh } = useInventory(load);
   const target = state.status === 'ready' ? state.data : null;
   const policyMode = run.policyMode === 'one_shot' ? '一次性' : run.policyMode === 'continuous' ? '持续运行' : run.policyMode;
   return <>
+    {isPoolMigration && state.status === 'ready' && !target &&
+      <Alert showIcon type="info" message="执行时的策略修订不可用" />}
+    {state.status === 'error' && <Alert showIcon type="warning" message="读取执行时的策略修订失败"
+      description={state.message} action={<Button size="small" aria-label="重试读取策略修订" onClick={refresh}>重试</Button>} />}
     {target?.direction && <section className="rbh-run-direction">
       <h2>迁移方向</h2>
       <PolicyMigrationDirection {...target.direction} />

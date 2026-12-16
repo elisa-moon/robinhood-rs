@@ -10,15 +10,14 @@ import RunOverviewLayout from './RunOverviewLayout';
 import { runReportUrl, type RunDetail } from '@/services/executions';
 import { EMPTY_TEXT } from '@/components/utils/symbols';
 
-export default function RunPreviewOverview({ run, refreshKey, controls, migrationResults }: {
-  run: RunDetail; refreshKey: number; controls?: ReactNode; migrationResults?: ReactNode;
+export default function RunPreviewOverview({ run, refreshKey, controls }: {
+  run: RunDetail; refreshKey: number; controls?: ReactNode;
 }) {
   const scope = run.directoryScope;
   const [bytes, unit] = run.estimatedBytesExact === null ? [EMPTY_TEXT] : formatCapacityBytes(Number(run.estimatedBytesExact)).split(' ');
   return <RunTelemetry run={run} refreshKey={refreshKey}>
     {({ timeline, throughput, error }) => <RunOverviewLayout run={run} timeline={timeline} top={error} main={<>
       {controls}
-      {migrationResults}
       {throughput}
       {run.state === 'previewed' ? <>
         <RunEvaluationCard run={run} showScopeWithoutCandidates />

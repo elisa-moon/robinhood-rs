@@ -3,6 +3,7 @@ use axum_test::TestServer;
 use lustre_api::LuFid;
 use rbh_entry_store::{EntryStore, fid_codec};
 use serde_json::{Value, json};
+use sqlx::types::chrono::{DateTime, Utc};
 
 use crate::handlers::scoped_api_tests::{archive_policy, policy_test_server, state_without_database_connection};
 
@@ -115,6 +116,34 @@ async fn run_mode_filter_precedes_pagination_and_preserves_state_event_times() {
         .await;
     response.assert_status_ok();
     assert_eq!(response.json::<Value>()["total"], "2");
+
+    let response = server.get(&format!("{query}&state=queued&page=1")).await;
+    response.assert_status_ok();
+    let run = response.json::<Value>()["items"][0]["id"].as_u64().unwrap();
+    sqlx::query("UPDATE policies SET enabled = TRUE WHERE id = ?")
+        .bind(policy)
+        .execute(entries.pool())
+        .await
+        .unwrap();
+    let control = format!("/api/runs/{run}/control");
+    for action in ["pause", "resume"] {
+        server
+            .post(&control)
+            .json(&json!({"action": action}))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+    }
+    let resumed_at: DateTime<Utc> = sqlx::query_scalar("SELECT updated_at FROM policy_runs WHERE id = ?")
+        .bind(run)
+        .fetch_one(entries.pool())
+        .await
+        .unwrap();
+    let response = server.get(&format!("/api/runs/{run}")).await;
+    response.assert_status_ok();
+    let resumed = response.json::<Value>();
+    assert_eq!(resumed["state"], "queued");
+    assert_eq!(resumed["createdAt"], "2000-01-01T00:00:00Z");
+    assert_eq!(resumed["stateEventAt"], json!(resumed_at));
 }
 
 #[tokio::test]
