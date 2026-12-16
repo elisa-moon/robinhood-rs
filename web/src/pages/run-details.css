@@ -487,7 +487,7 @@
 .rbh-run-details .console-controls.rbh-operation-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 0 0 14px; border: 0; }
 .rbh-operation-filters > .ant-input { flex: 1 1 180px; min-width: 160px; }
 .rbh-operation-filters > .rbh-toolbar-filter-tags { flex: 0 1 auto; min-width: 0; max-width: 100%; flex-wrap: wrap; }
-.rbh-operation-filters .rbh-operation-filter-actions { flex: 0 0 auto; }
+.rbh-operation-filters .rbh-operation-filter-actions { flex: 0 1 auto; max-width: 100%; }
 .rbh-operation-filter-actions .ant-btn { min-width: 73px; padding-inline: 7px; }
 .rbh-operation-filter-actions .ant-btn-primary { min-width: 56px; }
 .rbh-operation-filter-label { overflow: hidden; max-width: 180px; text-overflow: ellipsis; white-space: nowrap; }

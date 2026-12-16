@@ -16,7 +16,6 @@ use lustre_api::LuFid;
 use rbh_policy::store::{
     HistoryOperation, HistoryPage, OperationFilter, OperationSearch, OperationState, OperationSummary,
     RunActivationMode, RunControl, RunGroup, RunHistory, RunNameSearch, RunReportSnapshot, RunSearch, RunState,
-    RunTriggerSource,
 };
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -52,7 +51,6 @@ struct RunQuery {
     run_id: Option<u64>,
     state: Option<RunState>,
     activation_mode: Option<RunActivationMode>,
-    trigger_source: Option<RunTriggerSource>,
     before_id: Option<u64>,
     page: Option<u32>,
     pagination_token: Option<String>,
@@ -146,7 +144,6 @@ async fn list_runs(
         run_id: query.run_id,
         state: query.state,
         activation_mode: query.activation_mode,
-        trigger_source: query.trigger_source,
         before_id: query.before_id,
         limit: page_limit(query.limit)?,
         page: query.page,

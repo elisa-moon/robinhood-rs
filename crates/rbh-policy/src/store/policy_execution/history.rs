@@ -131,13 +131,6 @@ pub enum RunActivationMode {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RunTriggerSource {
-    Scheduled,
-    Manual,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum RunGroup {
     Running,
     Paused,
@@ -160,7 +153,6 @@ pub struct RunSearch {
     pub run_id: Option<u64>,
     pub state: Option<RunState>,
     pub activation_mode: Option<RunActivationMode>,
-    pub trigger_source: Option<RunTriggerSource>,
     pub before_id: Option<u64>,
     pub limit: u16,
     pub page: Option<u32>,
@@ -212,12 +204,6 @@ fn run_query<'a>(select: &str, filter: &'a RunSearch) -> QueryBuilder<'a, MySql>
         query.push(format!(" AND {ACTIVATION_MODE} = ")).push_bind(match mode {
             RunActivationMode::Enforced => "enforced",
             RunActivationMode::Preview => "preview",
-        });
-    }
-    if let Some(source) = &filter.trigger_source {
-        query.push(" AND r.trigger_source = ").push_bind(match source {
-            RunTriggerSource::Scheduled => "scheduled",
-            RunTriggerSource::Manual => "manual",
         });
     }
     if let Some(group) = &filter.group {

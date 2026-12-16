@@ -55,8 +55,8 @@ async fn insert_run(entries: &EntryStore, policy: u64, revision: u64, state: &st
 
 #[tokio::test]
 #[ignore = "requires isolated MariaDB"]
-async fn run_trigger_and_mode_filters_compose_before_pagination_with_current_state_event_times() {
-    let (entries, server, policy, _) = history_fixture("trigger-mode-events").await;
+async fn run_mode_filter_precedes_pagination_and_preserves_state_event_times() {
+    let (entries, server, policy, _) = history_fixture("mode-events").await;
     sqlx::query(
         "UPDATE policy_revisions SET definition = JSON_SET(definition, '$.spec.execution.activation',
             JSON_OBJECT('mode', 'enforced')) WHERE policy_id = ? AND revision = 2",
@@ -65,7 +65,6 @@ async fn run_trigger_and_mode_filters_compose_before_pagination_with_current_sta
     .execute(entries.pool())
     .await
     .unwrap();
-    let mut manual_enforced = Vec::new();
     for (state, revision, trigger) in [
         ("queued", 2, "manual"),
         ("running", 2, "scheduled"),
@@ -96,33 +95,26 @@ async fn run_trigger_and_mode_filters_compose_before_pagination_with_current_sta
             _ => json!("2000-01-01T00:02:00Z"),
         };
         assert_eq!(row["stateEventAt"], expected, "state {state}");
-        if trigger == "manual" && revision == 2 {
-            manual_enforced.push(id);
-        }
+        assert_eq!(row["triggerSource"], trigger);
     }
+    // Legacy links may still send triggerSource. Both sources must remain visible.
     let query = format!("/api/runs?policyId={policy}&triggerSource=manual&activationMode=enforced&limit=1");
     let response = server.get(&format!("{query}&page=1")).await;
     response.assert_status_ok();
     let first = response.json::<Value>();
-    assert_eq!(first["total"], "2");
-    assert_eq!(first["items"][0]["id"], manual_enforced[1]);
+    assert_eq!(first["total"], "6");
+    assert_eq!(first["items"][0]["triggerSource"], "manual");
     let response = server.get(&format!("{query}&page=2")).await;
     response.assert_status_ok();
-    assert_eq!(response.json::<Value>()["items"][0]["id"], manual_enforced[0]);
+    assert_eq!(response.json::<Value>()["items"][0]["triggerSource"], "scheduled");
     let response = server.get(&format!("{query}&state=cancelled&page=1")).await;
     response.assert_status_ok();
     assert_eq!(response.json::<Value>()["total"], "1");
     let response = server
-        .get(&format!(
-            "/api/runs?policyId={policy}&triggerSource=scheduled&activationMode=preview&page=1"
-        ))
+        .get(&format!("/api/runs?policyId={policy}&activationMode=preview&page=1"))
         .await;
     response.assert_status_ok();
-    assert_eq!(response.json::<Value>()["total"], "1");
-    server
-        .get("/api/runs?triggerSource=timer")
-        .await
-        .assert_status_bad_request();
+    assert_eq!(response.json::<Value>()["total"], "2");
 }
 
 #[tokio::test]

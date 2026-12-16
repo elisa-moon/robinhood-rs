@@ -20,7 +20,6 @@ import './run-history-table.css';
 type ColumnFilters = {
   state?: string;
   activationMode?: string;
-  triggerSource?: RunFilters['triggerSource'];
 };
 
 function ResultMetric({ count, bytes }: { count: number; bytes: string | null }) {
@@ -175,10 +174,6 @@ const columns = (detailQuery: string, active: ColumnFilters, compact: boolean, o
   },
   {
     title: '触发方式', key: 'triggerSource', width: 125,
-    filters: [{ text: '自动触发', value: 'scheduled' }, { text: '手动触发', value: 'manual' }],
-    filterMultiple: false,
-    filteredValue: active.triggerSource ? [active.triggerSource] : null,
-    onFilter: () => true,
     render: (_, row) => <ExecutionTriggerLabel source={row.triggerSource} />,
   },
   {
@@ -209,7 +204,7 @@ function RunFilterForm({
   onControlled?: () => void;
 }) {
   const [values, setValues] = useState(filter);
-  const hasFilter = (input: RunFilters) => Boolean(input.group || input.runId || input.state || input.activationMode || input.triggerSource || input.policyName ||
+  const hasFilter = (input: RunFilters) => Boolean(input.group || input.runId || input.state || input.activationMode || input.policyName ||
     (policyId === undefined && input.policyId));
   return (
     <form className={inline ? 'rbh-filter-form rbh-filter-inline' : 'rbh-filter-form'} onSubmit={(event) => {
@@ -273,12 +268,10 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
   const state = params.get('runState');
   const requestedMode = params.get('activationMode');
   const activationMode = requestedMode === 'preview' || requestedMode === 'enforced' ? requestedMode : null;
-  const requestedTrigger = params.get('triggerSource');
-  const triggerSource = requestedTrigger === 'scheduled' || requestedTrigger === 'manual' ? requestedTrigger : undefined;
   const filter = useMemo<RunFilters>(() => ({
     group, policyId: policy ?? undefined, policyName: policyName ?? undefined,
-    runId: runId ?? undefined, state: state ?? undefined, activationMode: activationMode ?? undefined, triggerSource,
-  }), [policy, policyName, runId, state, activationMode, triggerSource, group]);
+    runId: runId ?? undefined, state: state ?? undefined, activationMode: activationMode ?? undefined,
+  }), [policy, policyName, runId, state, activationMode, group]);
   const load = useCallback((page: number, signal: AbortSignal, paginationToken?: string) => listRunPage(filter, page, signal, paginationToken), [filter]);
   const filterKey = JSON.stringify(filter);
   // 运行详情的链接带上当前列表筛选，关闭抽屉回到 /runs 后列表保持同一筛选（如 policyId）。
@@ -290,13 +283,11 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
     if (group) next.set('runGroup', group);
     if (state) next.set('runState', state);
     if (activationMode) next.set('activationMode', activationMode);
-    if (triggerSource) next.set('triggerSource', triggerSource);
     return next.toString();
-  }, [policy, policyName, runId, state, activationMode, triggerSource, group]);
+  }, [policy, policyName, runId, state, activationMode, group]);
   const tableColumns = columns(detailQuery, {
     state: filter.state,
     activationMode: filter.activationMode,
-    triggerSource: filter.triggerSource,
   }, screens.xs === true, () => { setControlRefreshKey(value => value + 1); onControlled?.(); });
   const tableWidth = tableColumns.reduce((sum, column) => sum + (typeof column.width === 'number' ? column.width : 0), 0);
 
@@ -304,12 +295,12 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
     setParams(executionFilters(params, {
       policyId: policyId ?? values.policyId,
       runGroup: values.group, policyName: values.policyName, runId: values.runId, runState: values.state, activationMode: values.activationMode,
-      triggerSource: values.triggerSource,
+      triggerSource: undefined, // 清除旧链接中的触发方式参数。
     }));
     setSequence((value) => value + 1);
   }
 
-  const activeFilter = filter.group || filter.policyName || filter.runId || filter.state || filter.activationMode || filter.triggerSource || (filter.policyId && !policyId);
+  const activeFilter = filter.group || filter.policyName || filter.runId || filter.state || filter.activationMode || (filter.policyId && !policyId);
   const results = (
     <RunPageResults key={`${filterKey}/${sequence}`} load={load} refreshable={variant === 'card'}
       refreshKey={(refreshKey ?? 0) + controlRefreshKey} resetKey={variant === 'plain' ? resetKey : undefined}>
@@ -332,15 +323,13 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
         onChange={(_, tableFilters) => {
           const nextState = tableFilters.state?.[0] == null ? undefined : String(tableFilters.state[0]);
           const nextMode = tableFilters.activationMode?.[0] == null ? undefined : String(tableFilters.activationMode[0]);
-          const source = tableFilters.triggerSource?.[0];
-          const nextTrigger = source === 'scheduled' || source === 'manual' ? source : undefined;
-          if (nextState !== filter.state || nextMode !== filter.activationMode || nextTrigger !== filter.triggerSource) {
+          if (nextState !== filter.state || nextMode !== filter.activationMode) {
             const incompatibleGroup = nextState !== filter.state && nextState && (
               (filter.group === 'paused' && nextState !== 'paused')
               || (filter.group === 'running' && nextState !== 'running')
               || (filter.group === 'ended' && ['queued', 'running', 'paused'].includes(nextState))
             );
-            apply({ ...filter, state: nextState, activationMode: nextMode, triggerSource: nextTrigger,
+            apply({ ...filter, state: nextState, activationMode: nextMode,
               group: incompatibleGroup ? undefined : filter.group });
           }
         }}

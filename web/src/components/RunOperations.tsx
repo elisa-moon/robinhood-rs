@@ -1,7 +1,7 @@
 import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { useSearchParams } from '@umijs/max';
-import { Button, Descriptions, Drawer, Empty, Flex, Grid, Input, Tooltip, Typography } from 'antd';
+import { Alert, Button, Descriptions, Drawer, Empty, Flex, Grid, Input, Tooltip, Typography } from 'antd';
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import CursorResults from '@/components/CursorResults';
 import StatisticFilterTag, { ToolbarFilterTags } from '@/components/StatisticFilterTag';
@@ -28,7 +28,7 @@ const actionLabels: Record<string, string> = {
   'lustre.hsm.restore': '恢复在线数据',
 };
 
-function FileResultDetail({ row, close }: { row: FileOperation | undefined; close: () => void }) {
+function FileResultDetail({ row, stale, close }: { row?: FileOperation; stale?: boolean; close: () => void }) {
   const evidence = row?.completionEvidence;
   const layout = evidence?.source === 'lustre_layout' ? evidence : undefined;
   const plan = row?.migrationPlan;
@@ -38,6 +38,7 @@ function FileResultDetail({ row, close }: { row: FileOperation | undefined; clos
   return (
     <Drawer title="文件结果" open={Boolean(row)} onClose={close} width={560} style={{ maxWidth: '100vw' }}>
       {row && <>
+        {stale && <Alert showIcon type="info" message="当前列表未能更新此文件，以下为上次读取的结果。" />}
         <Descriptions column={1} items={[
           { key: 'filesystem', label: '文件系统', children: row.filesystem },
           { key: 'fid', label: 'FID', children: <span className="console-mono">{row.fid}</span> },
@@ -115,10 +116,11 @@ function OperationFilterForm({ id, filter, apply }: {
       </ToolbarFilterTags>}
       <Input aria-label="路径包含" placeholder="路径包含" value={values.path ?? ''} maxLength={4096}
           onChange={(event) => setValues({ ...values, path: event.target.value })} />
-      <Flex gap={8} align="center" className="rbh-operation-filter-actions">
+      <Flex gap={8} align="center" wrap className="rbh-operation-filter-actions">
         <Button type="primary" htmlType="submit">查询</Button>
         <Button disabled={!hasFilter(filter) && !hasFilter(values)}
           onClick={() => { setValues({}); apply({}); }}>重置筛选</Button>
+        {hasFilter(filter) && !filter.exceptionsOnly && <ReportDownload id={id} filters={filter} />}
         {exportExceptions && <ReportDownload id={id} filters={{ ...filter, exceptionsOnly: true }} />}
       </Flex>
     </form>
@@ -131,7 +133,8 @@ export default function RunOperations({ id, refreshKey, isPoolMigration, metrics
   const [params, setParams] = useSearchParams();
   const [sequence, setSequence] = useState(0);
   const [summarySequence, setSummarySequence] = useState(0);
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<{ row: FileOperation; stale: boolean }>();
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const { sm } = Grid.useBreakpoint();
   const filter = useMemo(() => operationFilters(params), [params]);
   const { fid, state, processingOnly, exceptionsOnly, reason, path } = filter;
@@ -141,18 +144,33 @@ export default function RunOperations({ id, refreshKey, isPoolMigration, metrics
   const summary = useOperationSummary({
     id, filters: summaryScope, refreshKey: refreshKey + summarySequence, metricsAvailable, activeState,
   });
-  const load = useCallback(
-    (cursor: string | undefined, signal: AbortSignal) => listOperations(id, filter, cursor, signal),
-    [id, filter],
-  );
+  const load = useCallback(async (cursor: string | undefined, signal: AbortSignal) => {
+    let items: FileOperation[] | undefined;
+    try {
+      const page = await listOperations(id, filter, cursor, signal);
+      items = page.items;
+      return page;
+    } finally {
+      // 自动回页或刷新失败时保留文件详情，并标明数据来自上一次读取。
+      if (!signal.aborted) {
+        setRefreshFailed(items === undefined);
+        setSelected(current => {
+          if (!current) return current;
+          const row = items?.find(item => item.idExact === current.row.idExact);
+          return row ? { row, stale: false } : { ...current, stale: true };
+        });
+      }
+    }
+  }, [id, filter]);
   const filterKey = JSON.stringify(filter);
   const columns: ProColumns<FileOperation>[] = [
-    { title: '文件', key: 'filename', width: 168, fixed: sm ? 'left' : false, render: (_, { idExact, paths, fid }) => {
+    { title: '文件', key: 'filename', width: 168, fixed: sm ? 'left' : false, render: (_, row) => {
+      const { idExact, paths, fid } = row;
       const names = [...new Set(paths?.map(path => path.slice(path.lastIndexOf('/') + 1)).filter(Boolean))].join('、');
       const label = names || fid || `文件记录 ${idExact}`;
       return <Tooltip title={label} trigger={['hover', 'focus']}>
         <button type="button" className="rbh-operation-file-name" aria-haspopup="dialog"
-          onClick={() => setSelected(idExact)}>{label}</button>
+          onClick={() => setSelected({ row, stale: refreshFailed })}>{label}</button>
       </Tooltip>;
     } },
     { title: '文件大小', width: 96, render: (_, row) => <FileBytes value={row.sizeExact} /> },
@@ -197,7 +215,7 @@ export default function RunOperations({ id, refreshKey, isPoolMigration, metrics
       <Fragment key={`${filterKey}/${sequence}`}>
         <CursorResults load={load} refreshKey={refreshKey} total={summary.matched}
           verifyBoundary={Boolean(activeState || reason)} totalPending={summary.pending}>
-          {(rows) => <>
+          {(rows) => (
             <ProTable className="rbh-operation-table" columns={columns} rowKey="idExact" dataSource={rows} search={false}
               toolBarRender={false} pagination={false} tableLayout="fixed" scroll={{ x: 1321 }}
               onChange={(_, tableFilters) => {
@@ -212,10 +230,10 @@ export default function RunOperations({ id, refreshKey, isPoolMigration, metrics
               locale={{ emptyText: <Empty className="console-empty" image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={fid || activeState || reason || path ? '没有符合筛选条件的操作' :
                   '暂无逐文件操作'} /> }} />
-            <FileResultDetail row={rows.find((row) => row.idExact === selected)} close={() => setSelected(undefined)} />
-          </>}
+          )}
         </CursorResults>
       </Fragment>
+      <FileResultDetail row={selected?.row} stale={selected?.stale} close={() => setSelected(undefined)} />
     </div>
   );
 }

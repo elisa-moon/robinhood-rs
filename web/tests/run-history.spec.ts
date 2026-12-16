@@ -1276,6 +1276,26 @@ test('finished migration reports include pending files and export all exceptions
   await expect(page.getByRole('tab', { name: '报告', exact: true })).toHaveCount(0);
 });
 
+test('finished archive shows reports with completed file labels', async ({ page }) => {
+  const root = `/api/runs/${run.idExact}`;
+  await page.route(u => u.pathname === root, route => route.fulfill({ json: {
+    ...run, startedAt: run.createdAt, isPoolMigration: false,
+    operationResults: { matchedCount: 3, completedLogicalBytes: '2048', byState: { completed: 2, submitted: 1 } },
+  } }));
+  await page.route(u => u.pathname === root + '/telemetry', route => route.fulfill({ json: { controls: [], completions: [] } }));
+  await page.goto(`/console/#/runs/${run.idExact}`);
+  const report = page.locator('.rbh-finished-report');
+  await expect(report.locator('h2')).toHaveText(['运行报告', '异常报告']);
+  await expect(report).toContainText('已完成文件总大小');
+  await expect(report.locator('.rbh-report-summary .rbh-report-legend')).toContainText('已完成2 个');
+  await expect(report).not.toContainText('已迁移');
+  const legend = report.locator('.rbh-report-summary .rbh-report-legend');
+  await expect(legend.getByRole('button')).toHaveText(['已完成2 个', '处理中0 个', 'Lustre 已接收1 个']);
+  await expect(report.locator('.rbh-report-bar span')).toHaveCount(2);
+  await legend.getByRole('button', { name: /已完成/ }).click();
+  await expect(page).toHaveURL(/operationState=completed/);
+});
+
 test('overview exception cards open their operation tags on click only, including zero matches', async ({ page }) => {
   const root = `/api/runs/${run.idExact}`;
   const results = { matchedCount: 2, byState: { deferred: 1, failed: 1 }, completedLogicalBytes: '0', pendingCount: 0 };
@@ -1337,11 +1357,19 @@ test('file records retain rows on refresh failure and hide inconsistent ranges u
   await expect(pager).toHaveText('第 1 页');
   finished = true;
   await expect(operations.getByText('刷新文件记录失败')).toBeVisible({ timeout: 12_000 });
-  await expect(operations.locator('.rbh-operation-file-name')).toBeVisible();
+  const fileName = operations.locator('.rbh-operation-file-name');
+  const dialog = page.getByRole('dialog', { name: '文件结果' });
+  await fileName.click();
+  await expect(dialog).toContainText('以下为上次读取的结果');
+  await dialog.press('Escape');
+  await expect(dialog).toBeHidden();
   fail = false;
   await operations.getByRole('button', { name: '重试' }).click();
   await expect(pager).toHaveText('第 1-1 条/总共 1 条');
   await expect(operations.getByText('刷新文件记录失败')).toHaveCount(0);
+  await fileName.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).not.toContainText('以下为上次读取的结果');
 });
 
 test('filtered cursor pages discard the old offset when processing files finish', async ({ page }) => {
@@ -1375,6 +1403,13 @@ test('filtered cursor pages discard the old offset when processing files finish'
   settled = true;
   await expect(pagination).toContainText('第 1-1 条/总共 2 条', { timeout: 12_000 });
   await expect(pagination.getByRole('button', { name: '上一页' })).toBeDisabled();
+  const dialog = page.getByRole('dialog', { name: '文件结果' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('以下为上次读取的结果');
+  await dialog.press('Escape');
+  await pagination.getByRole('button', { name: '下一页' }).click();
+  await expect(pagination).toContainText('第 2-2 条/总共 2 条');
+  await expect(dialog).toBeHidden();
 });
 
 test('migration file names open the correct result with pointer and keyboard across numbered cursor pages', async ({ page }) => {
@@ -1573,6 +1608,8 @@ test('operation tags keep FID and reason and switch away from the combined proce
   await expect(total).toHaveText('总计 0 个');
   const filteredReport = search.getByRole('link', { name: '导出异常报告' });
   await expect(filteredReport).toHaveAttribute('href', root + '/reports/exceptions?' +
+    new URLSearchParams({ state: 'failed', reason: 'pending', fid: file.fid, path: '/data' }));
+  await expect(search.getByRole('link', { name: '导出运行报告' })).toHaveAttribute('href', root + '/reports/run?' +
     new URLSearchParams({ state: 'failed', reason: 'pending', fid: file.fid, path: '/data' }));
   await expect(accepted).toHaveCSS('box-shadow', 'none');
   await expect(stats.getByRole('button', { name: /失败 0/ })).not.toHaveCSS('box-shadow', 'none');
@@ -1831,7 +1868,7 @@ for (const numbered of [true]) {
   });
 }
 
-test('trigger and execution mode filters compose and reset independently', async ({ page }) => {
+test('trigger source is display only and legacy links still filter by state and execution mode', async ({ page }) => {
   const records = [
     { ...run, idExact: '11', activationMode: 'enforced', triggerSource: 'manual' },
     { ...run, idExact: '12', activationMode: 'enforced', triggerSource: 'scheduled' },
@@ -1847,46 +1884,35 @@ test('trigger and execution mode filters compose and reset independently', async
     reads.push(params);
     expect(params.get('state')).toBe('finished');
     expect(params.get('policyName')).toBe('执行时');
-    const rows = records.filter(row => (!params.has('triggerSource') || row.triggerSource === params.get('triggerSource'))
-      && (!params.has('activationMode') || row.activationMode === params.get('activationMode')));
+    const rows = records.filter(row => !params.has('activationMode') || row.activationMode === params.get('activationMode'));
     return route.fulfill({ json: { items: rows, total: String(rows.length), nextCursor: null } });
   });
-  await page.goto('/console/#/runs?runState=finished&policyName=执行时');
-  const open = async (name: string) => {
-    await page.getByRole('columnheader', { name }).first().locator('.ant-table-filter-trigger').click();
-    const popup = page.locator('.ant-table-filter-dropdown:visible');
-    await expect(popup.getByRole('checkbox')).toHaveCount(0);
-    await expect(popup.getByRole('radio')).toHaveCount(2);
-    return popup;
-  };
-  const select = async (name: string, value: string) => {
-    const popup = await open(name);
-    await popup.getByText(value, { exact: true }).click();
-    await popup.getByRole('button', { name: '确定', exact: true }).click();
-  };
-  const reset = async (name: string) => {
-    const popup = await open(name);
-    await popup.getByRole('button', { name: '重置', exact: true }).click();
-    await popup.getByRole('button', { name: '确定', exact: true }).click();
-  };
-  await select('执行模式', '实际执行（含迁移）');
-  await select('触发方式', '自动触发');
-  await expect(page.locator('.rbh-runs-table tbody tr[data-row-key]')).toHaveCount(1);
-  await expect(page.getByRole('cell', { name: '12', exact: true })).toBeVisible();
-  expect(reads.at(-1)?.get('activationMode')).toBe('enforced');
-  expect(reads.at(-1)?.get('triggerSource')).toBe('scheduled');
-  await page.reload();
-  await expect(page.getByRole('cell', { name: '12', exact: true })).toBeVisible();
-  await reset('触发方式');
+  await page.goto('/console/#/runs?runState=finished&policyName=执行时&triggerSource=scheduled');
+  const rows = page.locator('.rbh-runs-table tbody tr[data-row-key]');
+  await expect(rows).toHaveCount(4);
+  const source = page.getByRole('columnheader', { name: '触发方式' }).first();
+  await expect(source).toBeVisible();
+  await expect(source.locator('.ant-table-filter-trigger')).toHaveCount(0);
+  await expect(rows.first()).toContainText('手动触发');
+  await expect(rows.nth(1)).toContainText('自动触发');
+  const mode = page.getByRole('columnheader', { name: '执行模式' }).first().locator('.ant-table-filter-trigger');
+  const popup = page.locator('.ant-table-filter-dropdown:visible');
+  await mode.click();
+  await expect(popup.getByRole('radio')).toHaveCount(2);
+  await popup.getByText('实际执行（含迁移）', { exact: true }).click();
+  await popup.getByRole('button', { name: '确定', exact: true }).click();
+  await expect(rows).toHaveCount(2);
   await expect(page).not.toHaveURL(/triggerSource=/);
   await expect(page).toHaveURL(/activationMode=enforced/);
-  await expect(page.locator('.rbh-runs-table tbody tr[data-row-key]')).toHaveCount(2);
-  await select('触发方式', '手动触发');
-  await reset('执行模式');
+  expect(reads.at(-1)?.get('activationMode')).toBe('enforced');
+  await page.reload();
+  await expect(rows).toHaveCount(2);
+  await mode.click();
+  await popup.getByRole('button', { name: '重置', exact: true }).click();
+  await popup.getByRole('button', { name: '确定', exact: true }).click();
   await expect(page).not.toHaveURL(/activationMode=/);
-  await expect(page).toHaveURL(/triggerSource=manual/);
-  await expect(page.getByRole('cell', { name: '11', exact: true })).toBeVisible();
-  await expect(page.getByRole('cell', { name: '14', exact: true })).toBeVisible();
+  await expect(rows).toHaveCount(4);
+  expect(reads.every(params => !params.has('triggerSource'))).toBe(true);
 });
 
 test('numbered history rejects unknown multi-page totals without scanning history', async ({ page }) => {

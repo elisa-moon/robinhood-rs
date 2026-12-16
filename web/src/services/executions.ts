@@ -87,7 +87,6 @@ export interface RunFilters {
   runId?: string;
   state?: string;
   activationMode?: string;
-  triggerSource?: 'scheduled' | 'manual';
 }
 
 export interface OperationFilters {

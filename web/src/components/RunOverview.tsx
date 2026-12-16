@@ -118,7 +118,7 @@ export default function RunOverview({ run, refreshKey, controls, onOpenTab }: {
       migrationResults={showMigrationResults ? <CapacityResults run={run} reachedMigration={reachedMigration} onOpenTab={onOpenTab} /> : undefined} />;
   }
   // 按执行状态区分进度和结果。暂停可恢复，终止后也可能还要确认部分文件的结果。
-  const showReport = run.isPoolMigration && run.activationMode === 'enforced'
+  const showReport = run.activationMode === 'enforced'
     && ['finished', 'deferred', 'cancelled'].includes(run.state);
   const migrationResults = showMigrationResults && !showReport
     ? <CapacityResults run={run} reachedMigration={reachedMigration} controls={controls} onOpenTab={onOpenTab} />
