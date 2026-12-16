@@ -55,3 +55,12 @@
   font-size: 14px;
   line-height: 24px;
 }
+
+.rbh-statistic-filter-tag .rbh-statistic-filter-label {
+  max-width: min(160px, 45vw);
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+}
+
+.rbh-statistic-filter-tooltip { overflow-wrap: anywhere; }

@@ -6,6 +6,7 @@ import InventoryStatistics from '@/components/InventoryStatistics';
 import RunDetailDrawer from '@/components/RunDetailDrawer';
 import RunHistoryTable from '@/components/RunHistoryTable';
 import { getRunStatistics, parseRunGroup, runGroupLabels, type RunGroup } from '@/services/executions';
+import { canonicalPolicyNumber } from '@/services/policies';
 import { usePolicyEvents } from '@/services/usePolicyEvents';
 import { useInventory } from '@/services/useInventory';
 import './runs.css';
@@ -28,7 +29,8 @@ export default function Runs() {
   const id = splat || undefined;
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const policyId = params.get('policyId') ?? undefined;
+  const scopedPolicyId = params.get('policyId');
+  const policyId = scopedPolicyId === null ? undefined : canonicalPolicyNumber(scopedPolicyId);
   const group = parseRunGroup(params.get('runGroup'));
   function selectGroup(value: RunGroup) {
     const next = new URLSearchParams(params);

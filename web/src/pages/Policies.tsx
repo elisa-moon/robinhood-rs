@@ -317,7 +317,7 @@ export default function Policies() {
     <Flex key="tools" className="rbh-policies-tools" align="center" gap={8} wrap>
       {(statusLabel || policyLabel) && <ToolbarFilterTags>
         {statusLabel && <StatisticFilterTag label={statusLabel} onClear={() => dropParam('enabled')} />}
-        {policyLabel && <StatisticFilterTag label={policyLabel}
+        {policyLabel && <StatisticFilterTag label={policyLabel} truncateLabel
           onClear={() => {
             const next = new URLSearchParams(params);
             for (const key of ['policy', 'policyRevision', 'policyLabel']) next.delete(key);

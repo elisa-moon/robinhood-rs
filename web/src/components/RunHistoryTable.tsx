@@ -13,7 +13,8 @@ import NoData from '@/components/Display/NoData';
 import StatisticFilterTag, { ToolbarFilterTags } from '@/components/StatisticFilterTag';
 import { ExecutionModeTag, ExecutionStatus, FileBytes, exceptionStates, isActiveRun, isPreviewOnlyRun, executionTime, operationStateLabel, runStateOptions } from '@/components/ExecutionStatus';
 import { executionFilters, listRunPage, parseRunGroup, runGroupLabels, runDetailsPath, type RunFilters, type RunHistory } from '@/services/executions';
-import { getPolicy, scopedPolicyDetailsPath } from '@/services/policies';
+import { canonicalPolicyNumber, getPolicy, scopedPolicyDetailsPath } from '@/services/policies';
+import { useInventory } from '@/services/useInventory';
 import './run-history-table.css';
 
 /** 列筛选由服务端执行：把选中的状态/模式写回 URL，游标分页随之回到第 1 页。 */
@@ -252,17 +253,19 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
   const [sequence, setSequence] = useState(0);
   const policy = policyId ?? params.get('policyId');
   const policyName = params.get('policyName');
-  const [policyLabel, setPolicyLabel] = useState<{ id: string; name: string }>();
-  useEffect(() => {
-    if (variant !== 'plain' || !policy) return;
-    const controller = new AbortController();
-    getPolicy(policy, controller.signal).then(({ definition }) => {
-      if (!controller.signal.aborted) setPolicyLabel({ id: policy, name: definition.metadata.name });
-    }).catch(() => {
-      // 名称读取失败时用执行记录里的名称或策略 ID 回显，筛选仍可清除。
-    });
-    return () => controller.abort();
-  }, [policy, variant]);
+  const scopedPolicyId = variant === 'plain' && !policyId && policy ? canonicalPolicyNumber(policy) : undefined;
+  const loadScopedPolicy = useCallback(async (signal: AbortSignal) => {
+    if (!scopedPolicyId) return;
+    const { definition } = await getPolicy(scopedPolicyId, signal);
+    return { id: scopedPolicyId, name: definition.metadata.name };
+  }, [scopedPolicyId]);
+  const { state: policyLabelState } = useInventory(loadScopedPolicy, loadScopedPolicy, {
+    refreshKey: scopedPolicyId ? (refreshKey ?? 0) + (resetKey ?? 0) : 0,
+    keepPrevious: true,
+    queueRefresh: true,
+  });
+  const policyLabel = policyLabelState.status === 'ready' && policyLabelState.refreshError === undefined
+    ? policyLabelState.data : undefined;
   const runId = params.get('runId');
   const group = parseRunGroup(params.get('runGroup'));
   const state = params.get('runState');
@@ -307,19 +310,21 @@ export default function RunHistoryTable({ policyId, variant = 'card', refreshKey
       {(rows) => <ProTable columns={rows.some(row => row.isPoolMigration === false)
         ? tableColumns.map(column => column.key === 'result' ? { ...column, title: '处理情况' } : column)
         : tableColumns} rowKey="idExact" dataSource={rows} search={false}
-        options={false} headerTitle={false} toolBarRender={variant === 'plain' ? () => [
-          (filter.group || (filter.policyId && !policyId)) && <ToolbarFilterTags key="active-filters">
-            {filter.group && <StatisticFilterTag label={runGroupLabels[filter.group]}
-              onClear={() => apply({ ...filter, group: undefined })} />}
-            {filter.policyId && !policyId && <StatisticFilterTag
-              label={(policyLabel?.id === filter.policyId ? policyLabel.name : undefined)
-                ?? rows.find(row => row.policyIdExact === filter.policyId)?.policyName ?? `策略 #${filter.policyId}`}
-              onClear={() => apply({ ...filter, policyId: undefined })} />}
-          </ToolbarFilterTags>,
-          <div key="search" className="rbh-runs-toolbar">
-            <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} inline refresh={refresh} />
-          </div>,
-        ] : false} pagination={false} scroll={{ x: tableWidth }}
+        options={false} headerTitle={false} toolBarRender={variant === 'plain' ? () => {
+          const scopeLabel = scopedPolicyId && ((policyLabel?.id === scopedPolicyId ? policyLabel.name : undefined)
+            ?? rows.find(row => row.policyIdExact === scopedPolicyId)?.policyName ?? `策略 #${scopedPolicyId}`);
+          return [
+            (filter.group || scopeLabel) && <ToolbarFilterTags key="active-filters">
+              {filter.group && <StatisticFilterTag label={runGroupLabels[filter.group]}
+                onClear={() => apply({ ...filter, group: undefined })} />}
+              {scopeLabel && <StatisticFilterTag label={scopeLabel} truncateLabel
+                onClear={() => apply({ ...filter, policyId: undefined })} />}
+            </ToolbarFilterTags>,
+            <div key="search" className="rbh-runs-toolbar">
+              <RunFilterForm key={filterKey} filter={filter} policyId={policyId} apply={apply} inline refresh={refresh} />
+            </div>,
+          ];
+        } : false} pagination={false} scroll={{ x: tableWidth }}
         onChange={(_, tableFilters) => {
           const nextState = tableFilters.state?.[0] == null ? undefined : String(tableFilters.state[0]);
           const nextMode = tableFilters.activationMode?.[0] == null ? undefined : String(tableFilters.activationMode[0]);

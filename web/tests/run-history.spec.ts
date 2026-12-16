@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { devices, expect, test } from '@playwright/test';
 import { drawerTitle } from './page-title';
-import { installMockEventSource } from './resource-events';
+import { controlPolicyEvents, installMockEventSource } from './resource-events';
 
 // 列表页与详情抽屉订阅 /api/policies/events：静态服务没有该端点，统一用可控桩替代。
 test.beforeEach(async ({ page }) => { await installMockEventSource(page); });
@@ -557,6 +557,21 @@ test.describe('run history on a touch device', () => {
 
   test('shows a truncated policy name without navigating to its revision', async ({ page }) => {
     const policyName = 'a'.repeat(253);
+    const otherPolicyName = '另一条策略';
+    const policy = (idExact: string, name: string) => ({
+      idExact, revisionExact: '3', definition: {
+        metadata: { name },
+        spec: { target: { filesystem: 'lab-a' }, rules: { entries: [
+          { decision: 'execute', action: { type: 'lustre.pool_migrate', params: { sourcePool: 'hot', targetPool: 'cold' } } },
+        ] } },
+      },
+    });
+    await page.route(url => url.pathname === '/api/policies', route =>
+      route.fulfill({ json: [policy('42', policyName), policy('43', otherPolicyName)] }));
+    await page.route(url => url.pathname === '/api/policies/42', route => route.fulfill({ json: policy('42', policyName) }));
+    await page.route('**/api/policies/migration-alerts', route => route.fulfill({ json: [] }));
+    await page.route('**/api/filesystems/management', route =>
+      route.fulfill({ json: { canCreateMount: false, resources: [], availableMounts: [] } }));
     await page.route('**/api/runs/summary', route => route.fulfill({ json: {
       total: 2, queued: 0, running: 0, paused: 0, ended: 2, exceptionRuns: 0,
       completedObjects: 0, failedObjects: 0, completedLogicalBytes: '0',
@@ -578,6 +593,15 @@ test.describe('run history on a touch device', () => {
     await expect(popover).toBeHidden();
     await page.getByRole('link', { name: '跳转查看策略详情' }).first().tap();
     await expect(page).toHaveURL(/#\/policies\/42\/revisions\/3\?policy=42$/);
+    await page.getByRole('button', { name: '关闭抽屉', exact: true }).tap();
+    await expect(page).toHaveURL(/#\/policies\?policy=42$/);
+    const otherPolicy = page.getByRole('link', { name: otherPolicyName, exact: true });
+    const clearPolicyScope = page.getByRole('button', { name: `清除策略：${policyName}筛选`, exact: true });
+    await expect(clearPolicyScope).toBeInViewport({ ratio: 1 });
+    await expect(otherPolicy).toHaveCount(0);
+    await clearPolicyScope.tap();
+    await expect(page).toHaveURL(/#\/policies$/);
+    await expect(otherPolicy).toBeVisible();
   });
 });
 
@@ -1961,7 +1985,12 @@ test('run statistics and unified search filter across cursor pages with removabl
 
 
 test('policy run search keeps its scope until the removable policy tag is cleared', async ({ page }) => {
-  await page.route('**/api/policies/42', route => route.fulfill({ json: { definition: { metadata: { name: '执行时的策略' } } } }));
+  const sendPolicyEvent = await controlPolicyEvents(page);
+  let currentName = '当前策略';
+  let policyUnavailable = false;
+  await page.route('**/api/policies/42', route => policyUnavailable
+    ? route.fulfill({ status: 503, json: { error: '读取策略失败' } })
+    : route.fulfill({ json: { definition: { metadata: { name: currentName } } } }));
   await page.route('**/api/runs/summary', route => route.fulfill({ json: { total: 0 } }));
   const queries: URLSearchParams[] = [];
   await page.route(/\/api\/runs(?:\?|$)/, route => {
@@ -1969,21 +1998,53 @@ test('policy run search keeps its scope until the removable policy tag is cleare
     queries.push(params);
     return route.fulfill({ json: { items: params.get('policyName') === 'v7' ? [{ ...run, idExact: '7', revisionExact: '7' }] : [], nextCursor: null } });
   });
-  await page.goto('/console/#/runs?policyId=42');
+  await page.goto('/console/#/runs?policyId=0042');
+  const scopeTag = (name: string) => page.getByRole('button', { name: `清除${name}筛选`, exact: true });
+  const historicalRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: '7', exact: true }) });
+  const refreshRuns = page.getByRole('button', { name: '刷新', exact: true });
   await expect(page.getByText('没有符合筛选条件的运行', { exact: true })).toBeVisible();
+  await expect(scopeTag(currentName)).toBeVisible();
   await page.getByLabel('策略名称或修订版本').fill('v7');
   await page.getByRole('button', { name: '查询', exact: true }).click();
   await expect(page.getByRole('cell', { name: '7', exact: true })).toBeVisible();
-  expect(queries.at(-1)?.get('policyId')).toBe('42');
+  expect(queries.at(-1)?.get('policyId')).toBe('0042');
   expect(queries.at(-1)?.get('policyName')).toBe('v7');
-  await expect(page).toHaveURL(/policyId=42.*policyName=v7/);
+  await expect(page).toHaveURL(/policyId=0042.*policyName=v7/);
+  currentName = '手动刷新后的策略';
+  const beforeRefresh = queries.length;
+  await refreshRuns.click();
+  await expect(scopeTag(currentName)).toBeVisible();
+  await expect.poll(() => queries.length).toBeGreaterThan(beforeRefresh);
+  await expect(historicalRow).toContainText(run.policyName);
+  expect(queries.at(-1)?.get('policyId')).toBe('0042');
+  expect(queries.at(-1)?.get('policyName')).toBe('v7');
+  await expect(page).toHaveURL(/policyId=0042.*policyName=v7/);
+  currentName = '事件更新后的策略';
+  await sendPolicyEvent('policy', '42');
+  await expect(scopeTag(currentName)).toBeVisible();
+  await expect(historicalRow).toContainText(run.policyName);
+  policyUnavailable = true;
+  await refreshRuns.click();
+  await expect(scopeTag(run.policyName)).toBeVisible();
+  await expect(historicalRow).toContainText(run.policyName);
   const before = queries.length;
   await page.getByLabel('策略名称或修订版本').fill('missing');
   await page.getByRole('button', { name: '查询', exact: true }).click();
   await expect(page.getByText('没有符合筛选条件的运行', { exact: true })).toBeVisible();
   expect(queries.length - before).toBe(1);
-  expect(queries.at(-1)?.get('policyId')).toBe('42');
-  await page.getByRole('button', { name: '清除执行时的策略筛选', exact: true }).click();
+  expect(queries.at(-1)?.get('policyId')).toBe('0042');
+  await expect(scopeTag('策略 #42')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  policyUnavailable = false;
+  currentName = `${'policy-'.repeat(36)}x`;
+  await sendPolicyEvent('policy', '42');
+  const clearLongScope = scopeTag(currentName);
+  await expect(clearLongScope).toBeInViewport({ ratio: 1 });
+  const scopeName = page.locator('.rbh-statistic-filter-label');
+  await expect.poll(() => scopeName.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  await scopeName.focus();
+  await expect(page.getByRole('tooltip')).toHaveText(currentName);
+  await clearLongScope.press('Enter');
   await expect(page).not.toHaveURL(/policyId=/);
   await expect(page).toHaveURL(/policyName=missing/);
   await expect.poll(() => queries.at(-1)?.has('policyId')).toBe(false);

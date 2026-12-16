@@ -162,6 +162,12 @@
   .rbh-policies-tools {
     justify-content: flex-start;
   }
+
+  .rbh-policies-tools > .rbh-toolbar-filter-tags {
+    max-width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
 }
 
 @media (max-width: 575px) {

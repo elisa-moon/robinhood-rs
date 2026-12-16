@@ -135,6 +135,7 @@ test('authenticates pause, resume, and cancel against MariaDB', { tag: '@daemon'
   await expect(detail.getByText('操作员恢复（', { exact: false })).toHaveCount(0);
   await detail.getByRole('button', { name: '关闭抽屉' }).click();
   await control(page, '取消');
+  await assertState(queued, 'cancelled');
   await page.locator('.rbh-runs-table a[href*="#/runs/"]').first().click();
   await expect(detail.getByText('操作员取消', { exact: true })).toBeVisible();
   await expect(page.getByText('操作员取消（', { exact: false })).toHaveCount(0);

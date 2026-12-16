@@ -34,6 +34,14 @@
   flex: 0 0 auto;
 }
 
+@media (max-width: 768px) {
+  .rbh-runs-table-plain .ant-pro-table-list-toolbar-right > div:has(> .rbh-toolbar-filter-tags),
+  .rbh-runs-table-plain .rbh-toolbar-filter-tags {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}
+
 /* 整行可点击：仅 /runs 列表面板生效（见 RunHistoryTable 的 plain 变体）。 */
 .rbh-runs-table-plain .ant-table-tbody > tr.ant-table-row {
   cursor: pointer;
