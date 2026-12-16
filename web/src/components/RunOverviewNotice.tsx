@@ -1,5 +1,6 @@
 import { InfoCircleOutlined, WarningOutlined } from '@ant-design/icons';
 import type { RunDetail } from '@/services/executions';
+import { isPreviewOnlyRun } from './ExecutionStatus';
 import { getRunReason, type RunReason } from './runOverviewReason';
 
 const noticeLabels = { info: '提示', warning: '执行受阻', error: '执行故障' };
@@ -11,48 +12,49 @@ function sentence(...parts: (string | undefined)[]) {
 
 function overviewMessage(run: RunDetail, reason?: RunReason) {
   const { state, startedAt, isPoolMigration } = run;
-  const preview = run.activationMode === 'preview' || state === 'previewed';
+  const preview = isPreviewOnlyRun(run);
   const migration = isPoolMigration && !preview;
-  const evaluation = startedAt ? '评估已完成' : '评估尚未完成';
+  const evaluated = Boolean(startedAt) || (run.operationResults?.matchedCount ?? 0) > 0;
+  const evaluation = evaluated ? '评估已完成' : '评估尚未完成';
   const { code, text } = reason ?? {};
 
   if (state === 'paused') {
     const manual = code === 'paused_by_operator';
-    if (isPoolMigration && !startedAt) {
+    if (isPoolMigration && !evaluated) {
       return sentence(text, evaluation, manual ? undefined : '执行已暂停') + '恢复后将继续评估。';
     }
-    if (migration && startedAt) {
+    if (migration && evaluated) {
       if (manual) return '评估已完成，操作员已暂停后续迁移处理。';
       if (code === 'error_rate_limit') return sentence(evaluation) + sentence(text, '系统已暂停后续迁移处理');
       return sentence(evaluation, text, '已暂停后续迁移处理');
     }
     return sentence(evaluation, text, manual ? undefined : '执行已暂停',
-      isPoolMigration ? undefined : startedAt ? '文件操作尚未完成' : '未执行文件操作');
+      isPoolMigration ? undefined : evaluated ? '文件操作尚未完成' : '未执行文件操作');
   }
 
   if (state === 'deferred') {
     const deferred = sentence(text, '执行已暂缓');
     if (migration) {
-      if (!startedAt) return deferred + beforeMigration;
+      if (!evaluated) return deferred + beforeMigration;
       return text ? sentence(evaluation) + sentence(text, '后续迁移已暂缓') : sentence(evaluation, '后续迁移已暂缓');
     }
     const sourceCheck = code === 'source_pool_below_high_watermark' || code === 'source_pool_capacity_unavailable';
-    if (isPoolMigration && !startedAt) {
+    if (isPoolMigration && !evaluated) {
       return sourceCheck ? deferred + sentence(evaluation) : sentence(evaluation) + deferred;
     }
-    const stage = !startedAt && sourceCheck ? [text, evaluation] : [evaluation, text];
-    const impact = isPoolMigration ? undefined : startedAt ? '文件操作尚未完成' : '未执行文件操作';
+    const stage = !evaluated && sourceCheck ? [text, evaluation] : [evaluation, text];
+    const impact = isPoolMigration ? undefined : evaluated ? '文件操作尚未完成' : '未执行文件操作';
     return sentence(...stage, '执行已暂缓', impact);
   }
 
   if (state === 'cancelled') {
     const cancelled = code === 'cancelled_by_operator' ? undefined : '执行已取消';
-    if (!startedAt && migration) return sentence(text, cancelled) + beforeMigration;
+    if (!evaluated && migration) return sentence(text, cancelled) + beforeMigration;
     if (isPoolMigration && (code === 'policy_revision_inactive' || code === 'policy_deleted')) {
-      if (!startedAt) return sentence(text, cancelled) + sentence(evaluation);
+      if (!evaluated) return sentence(text, cancelled) + sentence(evaluation);
       if (migration) return sentence(evaluation) + sentence(text, cancelled, '后续不再安排新迁移');
     }
-    if (startedAt) {
+    if (evaluated) {
       return sentence(evaluation, text, cancelled, migration ? '后续不再安排新迁移' : undefined);
     }
     return sentence(text, evaluation, cancelled, isPoolMigration ? undefined : '未执行文件操作');
@@ -60,12 +62,12 @@ function overviewMessage(run: RunDetail, reason?: RunReason) {
 
   if (preview) {
     if (!isPoolMigration) return sentence(text, '本次执行仅评估', '未执行文件操作');
-    if (state === 'queued' && !startedAt) return '当前等待评估';
+    if (state === 'queued' && !evaluated) return '当前等待评估';
     if (state === 'previewed') {
       const message = '「只评估」模式下不会执行文件迁移。';
       return text ? sentence(text) + message : message;
     }
-    if (startedAt) return sentence(evaluation, text) + '「只评估」模式下不执行文件迁移。';
+    if (evaluated) return sentence(evaluation, text) + '「只评估」模式下不执行文件迁移。';
     return sentence(text, '当前为「只评估」模式', '评估完成后不会执行迁移');
   }
   if (state === 'queued') {
@@ -75,7 +77,7 @@ function overviewMessage(run: RunDetail, reason?: RunReason) {
   if (state === 'running') {
     if (!isPoolMigration) return sentence('文件操作处理中', text);
     if (code === 'migration_reconciliation_pending') return sentence(text);
-    if (!startedAt) return sentence('正在处理迁移任务', text);
+    if (!evaluated) return sentence('正在处理迁移任务', text);
     return sentence(evaluation, text ?? '已进入迁移处理阶段');
   }
 }

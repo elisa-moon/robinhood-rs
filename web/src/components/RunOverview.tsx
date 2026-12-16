@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import RunEvaluationCard from './RunEvaluationCard';
 import FinishedRunReport from './FinishedRunReport';
 import type { OperationResults, RunDetail } from '@/services/executions';
-import { FileBytes, hasReachedMigration, isActiveRun, logicalBytes } from './ExecutionStatus';
+import { FileBytes, hasReachedMigration, isActiveRun, isPreviewOnlyRun, logicalBytes } from './ExecutionStatus';
 import { pendingFileCounts } from './RunResults';
 import RunTelemetry from './RunTelemetry';
 import RunOverviewLayout from './RunOverviewLayout';
@@ -97,36 +97,25 @@ function CapacityResults({ run, reachedMigration, controls, onOpenTab }: Migrati
   </Card>;
 }
 
-function usesPreviewOverview(run: RunDetail) {
-  const hasEvaluationOrEnded = run.candidateCount != null || !isActiveRun(run.state);
-  const showFileProcessing = (run.activationMode === 'enforced' && hasEvaluationOrEnded)
-    || (run.operationResults?.matchedCount ?? 0) > 0;
-  return (run.activationMode === 'preview' || run.state === 'previewed') && !showFileProcessing;
-}
-
 export default function RunOverview({ run, refreshKey, controls, onOpenTab }: {
   run: RunDetail;
   refreshKey: number;
   controls?: ReactNode;
   onOpenTab: (tab: 'operations' | 'exceptions', state?: string) => void;
 }) {
-  if (usesPreviewOverview(run)) {
+  if (isPreviewOnlyRun(run)) {
     return <RunPreviewOverview run={run} refreshKey={refreshKey} controls={controls} />;
   }
   const reachedMigration = hasReachedMigration(run);
-  const showMigrationResults = run.activationMode !== 'preview' && run.state !== 'previewed';
   // 按执行状态区分进度和结果。暂停可恢复，终止后也可能还要确认部分文件的结果。
-  const showReport = run.activationMode === 'enforced'
-    && ['finished', 'deferred', 'cancelled'].includes(run.state);
-  const migrationResults = showMigrationResults && !showReport
-    ? <CapacityResults run={run} reachedMigration={reachedMigration} controls={controls} onOpenTab={onOpenTab} />
-    : controls;
+  const showReport = (run.activationMode === 'enforced' || reachedMigration)
+    && ['finished', 'deferred', 'cancelled', 'previewed'].includes(run.state);
   return <RunTelemetry run={run} refreshKey={refreshKey}>
     {({ timeline, throughput, error }) => <RunOverviewLayout run={run} timeline={timeline} top={<>
       {error}
       {showReport && <FinishedRunReport run={run} onOpenTab={onOpenTab} />}
     </>} main={<>
-      {migrationResults}
+      {showReport ? controls : <CapacityResults run={run} reachedMigration={reachedMigration} controls={controls} onOpenTab={onOpenTab} />}
       {throughput}
       <RunEvaluationCard run={run} />
     </>} />}

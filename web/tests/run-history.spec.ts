@@ -910,6 +910,7 @@ test('overview includes the run reason in the phase message and preserves the no
   const startedAt = '2026-11-28T06:16:00Z';
   const unknown = '<b>unrecognized: ' + 'x'.repeat(300) + '</b>';
   const validationMessage = 'namespace root FID: ' + 'x'.repeat(300);
+  const recordedOperations = { matchedCount: 1, pendingCount: 0, completedLogicalBytes: '0', byState: { deferred: 1 } };
   const records = [
     { state: 'paused', reason: 'paused_by_operator', startedAt },
     { state: 'paused', reason: 'error_rate_limit', startedAt },
@@ -980,6 +981,8 @@ test('overview includes the run reason in the phase message and preserves the no
     { state: 'running', reason: 'native_hsm_preflight_busy', isPoolMigration: false, startedAt },
     { state: 'running', reason: 'native_hsm_preflight_pending', isPoolMigration: false, startedAt },
     { state: 'running', reason: 'native_hsm_submission_pending', isPoolMigration: false, startedAt },
+    { state: 'deferred', activationMode: 'preview', reason: 'source_pool_capacity_unavailable', startedAt: null, operationResults: recordedOperations },
+    { state: 'cancelled', activationMode: 'preview', reason: 'cancelled_by_operator', isPoolMigration: false, startedAt: null, operationResults: recordedOperations },
   ];
   await page.route('**/api/runs/summary', route => route.fulfill({ json: {
     total: 0, running: 0, queued: 0, paused: 0, ended: 0, exceptionRuns: 0,
@@ -998,8 +1001,9 @@ test('overview includes the run reason in the phase message and preserves the no
   await page.route(/\/api\/runs\/\d+$/, route => {
     const idExact = route.request().url().split('/').pop()!;
     return route.fulfill({ json: {
-      ...run, ...records[Number(idExact) - 1], idExact, hasPendingOperations: false,
+      ...run,
       operationResults: { matchedCount: 0, pendingCount: 0, completedLogicalBytes: '0', byState: {} },
+      ...records[Number(idExact) - 1], idExact, hasPendingOperations: false,
     } });
   });
 
@@ -1159,6 +1163,8 @@ test('overview includes the run reason in the phase message and preserves the no
   await expectNotice(67, '文件操作处理中，Lustre 操作前检查资源繁忙，仍有文件在等待检查结果。');
   await expectNotice(68, '文件操作处理中，仍有文件在等待 Lustre 操作前检查结果。');
   await expectNotice(69, '文件操作处理中，正在等待 Lustre 操作提交结果。');
+  await expectNotice(70, '评估已完成。暂时无法获取源池使用率，后续迁移已暂缓。', 'error');
+  await expectNotice(71, '评估已完成，操作员已取消执行。');
   await page.route('**/api/runs/7/telemetry', route => route.fulfill({ status: 503, json: { error: '读取失败' } }), { times: 1 });
   for (const id of [7, 39, 54]) {
     await page.goto('/console/#/runs/' + id);
@@ -1212,21 +1218,29 @@ test('migration summary shows only positive counts in order on hover and keyboar
       completedLogicalBytes: '1024', byState,
     },
   });
+  // 旧修订缺 activation.mode，API 返回 preview，同时保留已经记录的文件操作。
+  const historicalActive = {
+    ...record('2', { submitted: 3, submitting: 2, completed: 1 }),
+    state: 'running', activationMode: 'preview', startedAt: run.createdAt,
+  };
   const items = [
     record('4', { completed: 4, deferred: 2, failed: 0, unknown: null }),
     record('3', { completed: 12, failed: null, submitting: 0 }),
-    { ...record('2', { submitted: 3, submitting: 2, completed: 1 }), state: 'running' },
-    record('1', { deferred: 5, submitted: 2, unknown: 3, completed: 6, failed: 4, submitting: 1 }),
+    historicalActive,
+    { ...record('1', { deferred: 5, submitted: 2, unknown: 3, completed: 6, failed: 4, submitting: 1 }), activationMode: 'preview' },
   ];
   await page.route('**/api/runs/summary', route => route.fulfill({ json: {
     total: 4, running: 1, queued: 0, paused: 0, ended: 3, exceptionRuns: 2,
   } }));
   await page.route(/\/api\/runs(?:\?|$)/, route => route.fulfill({ json: { items, total: '4', nextCursor: null } }));
+  await page.route('**/api/runs/2', route => route.fulfill({ json: historicalActive }));
+  await page.route('**/api/runs/2/telemetry', route => route.fulfill({ json: { controls: [], completions: [] } }));
   await page.goto('/console/#/runs');
   const row = (id: string) => page.locator(`tr[data-row-key="${id}"]`);
   const more = (id: string) => row(id).getByRole('button', { name: '查看其他迁移指标' });
   const summary = page.getByRole('table').filter({ hasText: '其他汇总' });
   await expect(page.getByRole('columnheader', { name: '迁移情况' })).toBeVisible();
+  await expect(row('2').getByText('只评估', { exact: true })).toBeVisible();
   await expect(row('4').getByText('异常 2', { exact: true })).toBeVisible();
   await expect(row('1').getByText('异常 12', { exact: true })).toBeVisible();
   await expect(row('2').getByText(/^异常/)).toHaveCount(0);
@@ -1247,6 +1261,14 @@ test('migration summary shows only positive counts in order on hover and keyboar
   await expect(summary.getByRole('cell')).toHaveText([
     '处理中', '1', 'Lustre 已接收', '2', '结果待确认', '3', '失败', '4', '本轮跳过', '5',
   ]);
+  await page.mouse.move(0, 0);
+  await row('2').getByRole('link', { name: /执行记录 #2$/ }).click();
+  const overview = page.getByRole('tabpanel', { name: '总览' });
+  await expect(overview.getByRole('heading', { name: '迁移进度', exact: true })).toBeVisible();
+  await expect(overview.getByText('评估已完成，已进入迁移处理阶段。', { exact: true })).toBeVisible();
+  await expect(overview.getByRole('button', { name: /查看已迁移文件明细，1 个/ })).toBeVisible();
+  await overview.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '取消', exact: true })).toContainText('停止安排新迁移。');
 });
 
 for (const [mode, label] of [['enforced', '实际迁移'], ['preview', '只评估']]) {
@@ -1345,27 +1367,41 @@ test('finished migration reports include pending files and export all exceptions
   await page.getByRole('button', { name: '返回总览' }).click();
   await expect(report).toBeVisible();
   await expect(page.getByRole('tab', { name: '报告', exact: true })).toHaveCount(0);
+  await page.locator('.rbh-run-detail-drawer').getByRole('button', { name: '下载 JSON 报告' }).click();
+  const rawReport = page.getByRole('link', { name: '运行报告 JSON', exact: true });
+  await expect(rawReport).toHaveAttribute('href', `${root}/reports/run`);
+  await expect(page.getByRole('link', { name: '异常报告 JSON', exact: true })).toHaveAttribute('href', `${root}/reports/exceptions`);
+  const filename = `run-${run.idExact}.json`;
+  await page.context().route(u => u.pathname === `${root}/reports/run` && !u.search, route => route.fulfill({
+    headers: { 'Content-Disposition': `attachment; filename="${filename}"` },
+    json: { operations: [] },
+  }));
+  const directDownload = page.waitForEvent('download');
+  await rawReport.click();
+  expect((await directDownload).suggestedFilename()).toBe(filename);
 });
 
-test('finished archive shows reports with completed file labels', async ({ page }) => {
-  const root = `/api/runs/${run.idExact}`;
-  await page.route(u => u.pathname === root, route => route.fulfill({ json: {
-    ...run, startedAt: run.createdAt, isPoolMigration: false,
-    operationResults: { matchedCount: 3, completedLogicalBytes: '2048', byState: { completed: 2, submitted: 1 } },
-  } }));
-  await page.route(u => u.pathname === root + '/telemetry', route => route.fulfill({ json: { controls: [], completions: [] } }));
-  await page.goto(`/console/#/runs/${run.idExact}`);
-  const report = page.locator('.rbh-finished-report');
-  await expect(report.locator('h2')).toHaveText(['运行报告', '异常报告']);
-  await expect(report).toContainText('已完成文件总大小');
-  await expect(report.locator('.rbh-report-summary .rbh-report-legend')).toContainText('已完成2 个');
-  await expect(report).not.toContainText('已迁移');
-  const legend = report.locator('.rbh-report-summary .rbh-report-legend');
-  await expect(legend.getByRole('button')).toHaveText(['已完成2 个', '处理中0 个', 'Lustre 已接收1 个']);
-  await expect(report.locator('.rbh-report-bar span')).toHaveCount(2);
-  await legend.getByRole('button', { name: /已完成/ }).click();
-  await expect(page).toHaveURL(/operationState=completed/);
-});
+for (const activationMode of ['enforced', 'preview']) {
+  test(`finished archive shows reports with completed file labels (${activationMode})`, async ({ page }) => {
+    const root = `/api/runs/${run.idExact}`;
+    await page.route(u => u.pathname === root, route => route.fulfill({ json: {
+      ...run, activationMode, startedAt: run.createdAt, isPoolMigration: false,
+      operationResults: { matchedCount: 3, completedLogicalBytes: '2048', byState: { completed: 2, submitted: 1 } },
+    } }));
+    await page.route(u => u.pathname === root + '/telemetry', route => route.fulfill({ json: { controls: [], completions: [] } }));
+    await page.goto(`/console/#/runs/${run.idExact}`);
+    const report = page.locator('.rbh-finished-report');
+    await expect(report.locator('h2')).toHaveText(['运行报告', '异常报告']);
+    await expect(report).toContainText('已完成文件总大小');
+    await expect(report.locator('.rbh-report-summary .rbh-report-legend')).toContainText('已完成2 个');
+    await expect(report).not.toContainText('已迁移');
+    const legend = report.locator('.rbh-report-summary .rbh-report-legend');
+    await expect(legend.getByRole('button')).toHaveText(['已完成2 个', '处理中0 个', 'Lustre 已接收1 个']);
+    await expect(report.locator('.rbh-report-bar span')).toHaveCount(2);
+    await legend.getByRole('button', { name: /已完成/ }).click();
+    await expect(page).toHaveURL(/operationState=completed/);
+  });
+}
 
 test('overview exception cards open their operation tags on click only, including zero matches', async ({ page }) => {
   const root = `/api/runs/${run.idExact}`;
@@ -1672,10 +1708,28 @@ test('operation tags toggle the status filter and retain the path filter and oth
   const total = stats.locator('[aria-live]');
   const pathDraft = detail.getByRole('textbox', { name: '路径包含' });
   const search = detail.getByRole('button', { name: '查询', exact: true });
+  const deferred = stats.getByRole('button', { name: /本轮跳过/ });
+  const runReport = detail.getByRole('link', { name: '导出运行报告', exact: true });
+  const exceptionReport = detail.getByRole('link', { name: '导出异常报告', exact: true });
+  const exportPath = detail.getByRole('button', { name: /^导出路径包含：/ });
+  const allPaths = detail.getByText('导出路径：全部路径', { exact: true });
+  const reportPath = `/api/runs/${run.idExact}/reports`;
   await expect(total).toHaveText('总计 3 个');
   await expect(detail.getByText('第 1-3 条/总共 3 条')).toBeVisible();
   await pathDraft.fill('/data/');
+  await expect(runReport).toHaveCount(0);
+  await expect(allPaths).toHaveCount(0);
+  await deferred.click();
+  await expect(allPaths).toBeVisible();
+  await expect(runReport).toHaveAttribute('href', `${reportPath}/run?state=deferred`);
+  await expect(exceptionReport).toHaveAttribute('href', `${reportPath}/exceptions?state=deferred`);
   await search.click();
+  await expect(allPaths).toHaveCount(0);
+  await expect(exportPath).toHaveCount(0);
+  const scopedReport = new URLSearchParams({ state: 'deferred', path: '/data/' });
+  await expect(runReport).toHaveAttribute('href', `${reportPath}/run?${scopedReport}`);
+  await expect(exceptionReport).toHaveAttribute('href', `${reportPath}/exceptions?${scopedReport}`);
+  await deferred.click();
   await expect(total).toHaveText('总计 2 个');
   await expect(detail.getByText('a.bin', { exact: true })).toBeVisible();
   await accepted.click();
@@ -1693,7 +1747,7 @@ test('operation tags toggle the status filter and retain the path filter and oth
   await expect(pathDraft).toHaveValue('/data/');
   await expect(stats.locator('.rbh-operation-state')).toHaveText(['已迁移', '处理中', 'Lustre 已接收', '本轮跳过', '失败', '结果待确认']);
   await expect(stats.locator('strong')).toHaveText(['1 个 / 1 KiB', '0', '1', '0', '0', '0']);
-  await stats.getByRole('button', { name: /本轮跳过/ }).click();
+  await deferred.click();
   await expect(total).toHaveText('总计 0 个');
   await expect(detail.getByText('没有符合筛选条件的操作')).toBeVisible();
   await expect(detail.getByText('第 0-0 条/总共 0 条')).toBeVisible();
@@ -1706,10 +1760,10 @@ test('operation tags toggle the status filter and retain the path filter and oth
   await expect(pathDraft).toHaveValue('/archive/');
   await expect(total).toHaveText('总计 1 个');
   await expect(detail.getByText('b.bin', { exact: true })).toBeVisible();
-  await expect(detail.getByRole('link', { name: '导出异常报告', exact: true })).toHaveAttribute('href',
-    `/api/runs/${run.idExact}/reports/exceptions?${new URLSearchParams({ state: 'failed', path: '/data/' })}`);
-  await expect(detail.getByRole('link', { name: '导出运行报告', exact: true })).toHaveAttribute('href',
-    `/api/runs/${run.idExact}/reports/run?${new URLSearchParams({ state: 'failed', path: '/data/' })}`);
+  await expect(exportPath).toHaveText('导出路径包含：/data/');
+  const failedReport = new URLSearchParams({ state: 'failed', path: '/data/' });
+  await expect(exceptionReport).toHaveAttribute('href', `${reportPath}/exceptions?${failedReport}`);
+  await expect(runReport).toHaveAttribute('href', `${reportPath}/run?${failedReport}`);
 
   await accepted.click();
   await expect(total).toHaveText('总计 0 个');
@@ -1717,6 +1771,7 @@ test('operation tags toggle the status filter and retain the path filter and oth
   await search.click();
   await expect(total).toHaveText('总计 1 个');
   await expect(detail.getByText('c.bin', { exact: true })).toBeVisible();
+  await expect(exportPath).toHaveCount(0);
   await pathDraft.fill('/unapplied/');
   await page.goBack();
   await expect(pathDraft).toHaveValue('/data/');
@@ -1732,7 +1787,14 @@ test('operation tags toggle the status filter and retain the path filter and oth
   await expect(detail.getByText('b.bin', { exact: true })).toBeVisible();
   await page.goForward();
   await expect(pathDraft).toHaveValue('/archive/');
+  const longPath = `/${'deep-directory/'.repeat(32)}`;
+  await pathDraft.fill(longPath);
+  await search.click();
+  await expect(exportPath).toHaveCount(0);
   await pathDraft.fill('/discard/');
+  await expect(exportPath).toHaveText(`导出路径包含：${longPath}`);
+  await exportPath.press('Enter');
+  await expect(page.locator('.rbh-operation-export-path-full')).toHaveText(longPath);
   await detail.getByRole('button', { name: '重置筛选', exact: true }).click();
   await expect(pathDraft).toHaveValue('');
   await expect(total).toHaveText('总计 3 个');

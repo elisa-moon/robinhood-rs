@@ -490,6 +490,11 @@
 .rbh-operation-filters .rbh-operation-filter-actions { flex: 0 1 auto; max-width: 100%; }
 .rbh-operation-filter-actions .ant-btn { min-width: 73px; padding-inline: 7px; }
 .rbh-operation-filter-actions .ant-btn-primary { min-width: 56px; }
+.rbh-operation-filter-actions .rbh-operation-export-path { max-width: min(100%, 240px); padding-inline: 0; }
+.rbh-operation-export-path > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rbh-operation-export-path-full {
+  max-width: min(320px, calc(100vw - 56px)); max-height: 40vh; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap;
+}
 .rbh-operation-filter-label { overflow: hidden; max-width: 180px; text-overflow: ellipsis; white-space: nowrap; }
 .rbh-run-operations .rbh-operation-table .ant-table .ant-table-thead > tr > th.ant-table-cell {
   height: 42px; padding: 0 10px; background: #f5f6f8; color: #262626; font-size: 14px; font-weight: 700; line-height: 20px;

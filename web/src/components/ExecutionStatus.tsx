@@ -216,6 +216,12 @@ export function LatestRunLink({ run, inline = false, showTime = true }: { run?: 
   );
 }
 
+// 历史修订可能缺少执行模式，已记录的文件操作优先决定展示。
+export function isPreviewOnlyRun(run: RunHistory) {
+  return (run.activationMode === 'preview' || run.state === 'previewed')
+    && (run.operationResults?.matchedCount ?? 0) === 0;
+}
+
 /** Uses existing run fields to identify admission into migration processing, not the first actual file move. */
 export function hasReachedMigration(run: RunHistory) {
   return (run.operationResults?.matchedCount ?? 0) > 0

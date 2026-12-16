@@ -1,7 +1,7 @@
 import { EMPTY_TEXT } from '@/components/utils/symbols';
 import { ProTable, type ProColumns } from '@ant-design/pro-components';
 import { useSearchParams } from '@umijs/max';
-import { Alert, Button, Card, Descriptions, Drawer, Empty, Flex, Grid, Input, Tooltip, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, Drawer, Empty, Flex, Grid, Input, Popover, Tooltip, Typography } from 'antd';
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import CursorResults from '@/components/CursorResults';
 import StatisticFilterTag, { ToolbarFilterTags } from '@/components/StatisticFilterTag';
@@ -98,8 +98,11 @@ function OperationFilterForm({ id, filter, apply }: {
 }) {
   const [pathDraft, setPathDraft] = useState(filter.path ?? '');
   const hasFilter = Boolean(filter.state || filter.exceptionsOnly || filter.processingOnly || filter.reason || filter.fid || filter.path);
+  const exportRun = hasFilter && !filter.exceptionsOnly;
   const exportExceptions = filter.state ? exceptionStates.includes(filter.state)
     : !filter.processingOnly && (filter.exceptionsOnly || filter.fid || filter.reason || filter.path);
+  const appliedPath = filter.path?.trim() ?? '';
+  const showExportPath = (exportRun || exportExceptions) && pathDraft.trim() !== appliedPath;
   return (
     <form className="console-controls rbh-operation-filters" onSubmit={(event) => {
       event.preventDefault();
@@ -120,8 +123,14 @@ function OperationFilterForm({ id, filter, apply }: {
         <Button type="primary" htmlType="submit">查询</Button>
         <Button disabled={!hasFilter && !pathDraft}
           onClick={() => { setPathDraft(''); apply({}); }}>重置筛选</Button>
-        {hasFilter && !filter.exceptionsOnly && <ReportDownload id={id} filters={filter} />}
+        {exportRun && <ReportDownload id={id} filters={filter} />}
         {exportExceptions && <ReportDownload id={id} filters={{ ...filter, exceptionsOnly: true }} />}
+        {showExportPath && (appliedPath ? (
+          <Popover trigger="click" placement="bottomLeft"
+            content={<div className="rbh-operation-export-path-full" tabIndex={0}>{appliedPath}</div>}>
+            <Button className="rbh-operation-export-path" type="link" size="small">导出路径包含：{appliedPath}</Button>
+          </Popover>
+        ) : <Typography.Text type="secondary">导出路径：全部路径</Typography.Text>)}
       </Flex>
     </form>
   );

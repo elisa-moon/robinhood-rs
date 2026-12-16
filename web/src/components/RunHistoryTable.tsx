@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import RunPageResults from '@/components/RunPageResults';
 import NoData from '@/components/Display/NoData';
 import StatisticFilterTag, { ToolbarFilterTags } from '@/components/StatisticFilterTag';
-import { ExecutionModeTag, ExecutionStatus, FileBytes, exceptionStates, isActiveRun, executionTime, operationStateLabel, runStateOptions } from '@/components/ExecutionStatus';
+import { ExecutionModeTag, ExecutionStatus, FileBytes, exceptionStates, isActiveRun, isPreviewOnlyRun, executionTime, operationStateLabel, runStateOptions } from '@/components/ExecutionStatus';
 import { executionFilters, listRunPage, parseRunGroup, runGroupLabels, runDetailsPath, type RunFilters, type RunHistory } from '@/services/executions';
 import { getPolicy, scopedPolicyDetailsPath } from '@/services/policies';
 import './run-history-table.css';
@@ -74,7 +74,7 @@ function MigrationSummary({ counts, isPoolMigration }: { counts: Record<string, 
 }
 
 function MigrationResult({ run }: { run: RunHistory }) {
-  if (run.activationMode === 'preview' || run.state === 'previewed') return EMPTY_TEXT;
+  if (isPreviewOnlyRun(run)) return EMPTY_TEXT;
   const results = run.operationResults;
   if (!results?.matchedCount) return <span className="rbh-run-list-placeholder">{run.isPoolMigration === false ? '未执行' : '未迁移'}</span>;
   return <Flex align="center" gap={6} wrap>

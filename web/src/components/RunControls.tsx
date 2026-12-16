@@ -4,7 +4,7 @@ import { controlRun, type RunControl, type RunHistory } from '@/services/executi
 import { writeError, writerTransportAllowed } from '@/services/policies';
 import { requestError } from '@/services/useInventory';
 import ActionColumn from './Display/ActionColumn';
-import { isActiveRun } from './ExecutionStatus';
+import { isActiveRun, isPreviewOnlyRun } from './ExecutionStatus';
 import { downloadRunReports, reportTooltip } from './RunReportExport';
 
 const labels = { pause: '暂停', resume: '恢复', cancel: '取消' };
@@ -60,7 +60,7 @@ export default function RunControls({ run, refresh, inline = false }: { run: Run
       </Button>
     ),
   });
-  const isPreview = run.activationMode === 'preview';
+  const isPreview = isPreviewOnlyRun(run);
   const stop = run.isPoolMigration
     ? '停止安排新迁移。已经开始的迁移仍可能完成。'
     : '停止安排新的文件操作。已经开始的操作仍可能完成。';

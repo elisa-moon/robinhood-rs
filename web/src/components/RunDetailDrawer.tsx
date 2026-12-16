@@ -1,7 +1,7 @@
 import RevisionIcon from '@/components/RevisionIcon';
-import { RedoOutlined, UnorderedListOutlined } from '@ant-design/icons';
+import { DownloadOutlined, RedoOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import { Link, useSearchParams } from '@umijs/max';
-import { Alert, Button, Checkbox, Flex, Spin } from 'antd';
+import { Alert, Button, Checkbox, Dropdown, Flex, Spin } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ExecutionModeTag, ExecutionStatus, executionTime, isActiveRun, exceptionStates, operationStateLabel } from '@/components/ExecutionStatus';
 import PolicyJson from '@/components/PolicyJson';
@@ -11,7 +11,7 @@ import RunOperations from '@/components/RunOperations';
 import ExecutionTriggerLabel from '@/components/ExecutionTriggerLabel';
 import RunOverview from '@/components/RunOverview';
 import { FilteredOperationResults, ReportDownload, RunDirectoryScope } from '@/components/RunResults';
-import { executionFilters, getRun, operationFilters, operationStateFilterKey, runHistoryPath, type RunDetail } from '@/services/executions';
+import { executionFilters, getRun, operationFilters, operationStateFilterKey, runHistoryPath, runReportUrl, type RunDetail } from '@/services/executions';
 import { policyDetailsPath } from '@/services/policies';
 import { useInventory } from '@/services/useInventory';
 import '@/pages/run-details.css';
@@ -140,6 +140,12 @@ export default function RunDetailDrawer({ id, onClose }: { id: string; onClose: 
       tabBarExtraContent={run && (
         <Flex align="center" gap={8} wrap>
           <Link to={policyDetailsPath(run.policyIdExact, run.revisionExact)}>查看策略修订</Link>
+          <Dropdown trigger={['click']} menu={{ items: [
+            { key: 'run', label: <a href={runReportUrl(run.idExact, {})} target="_blank" rel="noopener">运行报告 JSON</a> },
+            { key: 'exceptions', label: <a href={runReportUrl(run.idExact, { exceptionsOnly: true })} target="_blank" rel="noopener">异常报告 JSON</a> },
+          ] }}>
+            <Button type="text" size="small" icon={<DownloadOutlined aria-hidden />}>下载 JSON 报告</Button>
+          </Dropdown>
           {updating && <Checkbox checked={autoRefresh} onChange={(event) => setAutoRefresh(event.target.checked)}>自动刷新</Checkbox>}
           <Button type="text" size="small" icon={<RedoOutlined aria-hidden />} loading={refreshing} onClick={refreshRun}>
             刷新运行
